@@ -13,7 +13,7 @@ SkinForge is a skin design kit that encompasses
 0. **XML**: the flat XML enigma2 itself understands; nothing to compile.
 1. **XML+**: hierarchical XML with includes, variables, relative positioning and compile-time color/formula checking (`xmlcompile`).
 2. **YAML**: a readable YAML dialect (`skin.yml` / `*.ymlinc`) that round-trips to and from XML+ (`ymlcompile`).
-3. **ZAML** (Zenith Advanced Markup Language): YAML plus a `for`-loop for repeated blocks (`zmlcompile`).
+3. **ZAML** (Zenith Advanced Markup Language): YAML plus a `for`-loop for repeated blocks, table, and list (`zmlcompile`).
 
 ```mermaid
 flowchart TD
