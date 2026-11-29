@@ -6,7 +6,7 @@ SkinForge is a skin design kit that encompasses
   - relative positioning of building blocks
   - global variables
 - an offline skin compiler that lets you write skins in a richer, hierarchical language and compiles them down to the plain, flat XML enigma2 actually loads
-- a 3-tier high level skin defintion language plus converters to translate it to/from XML
+- a 3-tier high level skin defintion language plus compiler and converters to translate it to/from XML
 
 ## Language levels
 
@@ -48,5 +48,6 @@ xmlcompilescreen <domain> <screen_file> [srcbase] [dstbase] [cmnbase]
 
 The other screens are not touched, so a change somewhere else (the globals, a part several screens include) needs a
 full compile.
+
 ## Wiki
 - https://github.com/xcentaurix/SkinForge/wiki
