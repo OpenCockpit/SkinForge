@@ -401,8 +401,11 @@ ICON_ALLOWED_KWARGS = ICON_REQUIRED_KWARGS | {"backcolor"}
 # present when relevant).
 ICON_CALLS = {"MultiContentEntryPixmapAlphaBlend": None, "MultiContentEntryPixmapAlphaTest": "AlphaTest"}
 PROGRESS_REQUIRED_KWARGS = {"pos", "size", "percent"}
-PROGRESS_ALLOWED_KWARGS = PROGRESS_REQUIRED_KWARGS | {
-    "borderWidth", "foreColor", "foreColorSelected", "backColor"}
+PROGRESS_FIELD_KEYS = ("borderWidth", "foreColor", "foreColorSelected", "backColor", "backColorSelected", "cornerRadius", "cornerEdges")
+PROGRESS_ALLOWED_KWARGS = PROGRESS_REQUIRED_KWARGS | set(PROGRESS_FIELD_KEYS)
+RECT_FIELD_KEYS = ("backgroundColor", "backgroundColorSelected", "borderWidth", "borderColor", "borderColorSelected", "cornerRadius", "cornerEdges")
+RECT_REQUIRED_KWARGS = {"pos", "size"}
+RECT_ALLOWED_KWARGS = RECT_REQUIRED_KWARGS | set(RECT_FIELD_KEYS)
 BORDER_TEXT_KWARGS = {"pos", "size", "font", "flags", "text", "border_width", "border_color"}
 
 
@@ -470,10 +473,18 @@ def toDomainField(entry, fonts):
     if (not has_args and call == "MultiContentEntryProgress"
             and PROGRESS_REQUIRED_KWARGS <= keys <= PROGRESS_ALLOWED_KWARGS):
         field = {**posSizeFields(kwargs), "value": kwargs["percent"]}
-        for k in ("borderWidth", "foreColor", "foreColorSelected", "backColor"):
+        for k in PROGRESS_FIELD_KEYS:
             if k in kwargs:
                 field[k] = kwargs[k]
         return "progress", field
+
+    if (not has_args and call == "MultiContentEntryRectangle"
+            and RECT_REQUIRED_KWARGS <= keys <= RECT_ALLOWED_KWARGS):
+        field = posSizeFields(kwargs)
+        for k in RECT_FIELD_KEYS:
+            if k in kwargs:
+                field[k] = kwargs[k]
+        return "rect", field
 
     # A raw entry's "font" kwarg is a plain index into the enclosing
     # template's fonts list - meaningless on its own once separated from

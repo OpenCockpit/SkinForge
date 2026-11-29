@@ -1,0 +1,29 @@
+#!/bin/bash
+# zml2tablesvg <.zml/.zmlinc file> [dst .svg file] [--size WxH] [-c commondir] [--srcdir dir]
+# Draws the tables of a ZAML source: every table, its rows and columns and its cells as boxes, each labelled with its place
+# (r2c3: row 2, column 3) and the line it is written on in the source, to find a cell in the file and the cell of a line.
+# Only the tables are drawn, not what is in their cells (zml2svg draws that). The layout is zml2yml's own, compiled like
+# yml2svg does it: --size is the canvas and $width/$height of a part (default: the size of its screen, else 1920x1080).
+# With no dst the .svg is written next to the source, as <name>.tables.svg.
+scriptdir="$(dirname "$0")"
+usage="$0 <.zml/.zmlinc file> [dst .svg file] [--size WxH] [-c commondir] [--srcdir dir]"
+src="$1"
+if [ -z "$src" ] || [ ! -f "$src" ]; then
+	echo "$usage"
+	exit 1
+fi
+shift
+case "${src##*.}" in
+zml | zmlinc) ;;
+*)
+	echo "$0: '$src' is not a .zml/.zmlinc file"
+	exit 1
+	;;
+esac
+if [ -n "$1" ] && [[ "$1" != -* ]]; then
+	dst="$1"
+	shift
+else
+	dst="${src%.*}.tables.svg"
+fi
+exec python "$scriptdir"/src/zmltables.py -i "$src" -o "$dst" "$@"

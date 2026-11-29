@@ -489,14 +489,22 @@ class XMLInclude:
         # files that are compiled. The other screen_* includes of the skin are not (their .ymlinc is not even
         # converted), see skipsScreen(). None: every screen is compiled.
         self.screen_filter = None
+        # the same by the names of screens (xmlinc.py -n): a screen of that name is compiled wherever it is defined - the
+        # member of a screenfamily, a screen_<name> file, a <screen> of the skin itself or of another file it includes
+        self.screen_names = None
         self.screen_include_depth = 0  # how many screen_* files are being processed: their includes are never skipped
         self.target_screens = set()    # id() of the <screen> elements that came from the files of screen_filter
         self.last_include = None       # (file, attributes of the <screen> root) of the include that was processed last
         self.warned_screen_attrs = set()   # (file, attributes) already reported
 
     def inSkin(self):
-        """True while the skin itself is being processed, not a screen_* file it includes."""
-        return bool(self.screen_filter) and not self.screen_include_depth
+        """True while the skin itself is being processed, not a screen_* file it includes (only when compiling some
+        screens, see screen_filter and screen_names)."""
+        return bool(self.screen_filter or self.screen_names) and not self.screen_include_depth
+
+    def screenStems(self):
+        """The stems of the screen_* files that are compiled: the ones asked for, and screen_<name> of the names asked for."""
+        return set(self.screen_filter or ()) | {"screen_" + name for name in self.screen_names or ()}
 
     def skipsScreen(self, inc_filename):
         """True for a screen_* include of the skin itself that is not one of the screens to compile. A screen_* file
@@ -504,7 +512,7 @@ class XMLInclude:
         if not self.inSkin():
             return False
         stem = os.path.splitext(os.path.basename(inc_filename))[0]
-        return stem.startswith("screen_") and stem not in self.screen_filter
+        return stem.startswith("screen_") and stem not in self.screenStems()
 
     def getIncFilePath(self, inc_filename):
         if not os.path.splitext(inc_filename)[1]:
@@ -703,6 +711,15 @@ class XMLInclude:
             per_em = FONT_FILE_LINE_HEIGHT.get(os.path.basename(filename), FONT_LINE_HEIGHT_DEFAULT)
         return per_em * scale / 100.0
 
+    def isPartFile(self):
+        """True while a part is processed: an included file that is not a screen_* file (see yml2xml.py's isScreenPart)."""
+        name = os.path.basename(self.current_file or "")
+        return name.endswith(".xmlinc") and not name.startswith("screen_")
+
+    def partInfo(self):
+        """ " part=screenpart_X.xmlinc" while a part is processed, for a warning that names the screen that includes it."""
+        return f" part={os.path.basename(self.current_file)}" if self.isPartFile() else ""
+
     def checkFonts(self, attrs):
         if "font" not in attrs or "size" not in attrs:
             return
@@ -727,7 +744,7 @@ class XMLInclude:
                 widget = attrs.get("name") or attrs.get("source") or "?"
                 fontvar = alias_name or self.last_font_var or "(literal)"
                 screen_h = self.globals.get("$screen_height", "?")
-                print(f"WARNING: screen={self.current_screen} screen_h={screen_h} widget={widget} font={fontvar} size: {size_height} < font: {required}")
+                print(f"WARNING: screen={self.current_screen}{self.partInfo()} screen_h={screen_h} widget={widget} font={fontvar} size: {size_height} < font: {required}")
         except Exception:
             pass
 
@@ -1047,7 +1064,7 @@ class XMLInclude:
         is_frame = isinstance(inc_doc, Element) and inc_doc.tag == "screen" and "frame" in inc_doc.attrs
         self.frame_origin = None
         is_screen_file = os.path.basename(inc_file).startswith("screen_")
-        is_target = self.inSkin() and os.path.splitext(os.path.basename(inc_filename))[0] in self.screen_filter
+        is_target = self.inSkin() and os.path.splitext(os.path.basename(inc_filename))[0] in self.screenStems()
         self.screen_include_depth += is_screen_file
         try:
             result = self.processFile(level + 1, inc_file)
@@ -1177,7 +1194,7 @@ class XMLInclude:
             # by threading a running total down into each recursive call.
             return self.processInclude(level, node, Pos(0, 0))
 
-        if node.tag == "screenfamily" and self.inSkin():
+        if node.tag == "screenfamily" and self.inSkin() and not self.screen_names:
             return None   # compiling only the screens of some screen_* files: this is none of them
 
         if node.tag == "screenfamily":
@@ -1191,6 +1208,8 @@ class XMLInclude:
             for member in node.children or []:
                 if not isinstance(member, Element):
                     continue
+                if self.inSkin() and member.attrs.get("name") not in self.screen_names:
+                    continue   # compiling only some screens (screen_names): this is none of them
                 merged = dict(attrs)
                 merged.update(member.attrs)
                 # a member can hand a value to the body: content="..." is not a screen attribute but the $content of the
@@ -1203,8 +1222,11 @@ class XMLInclude:
                 for key in [k for k in merged if k.startswith("content_")]:
                     include_attrs[key] = merged.pop(key)
                 body_include = Element("xmlinc", include_attrs, None, None)
-                screens.append(self.processElement(level, Element("screen", dict(sorted(merged.items())), [body_include], None)))
-            return screens
+                made = self.processElement(level, Element("screen", dict(sorted(merged.items())), [body_include], None))
+                screens.append(made)
+                if self.inSkin():
+                    self.target_screens.update(id(r) for r in (made if isinstance(made, list) else [made]))
+            return screens or None
 
         if node.tag == "global":
             self.globals["$" + node.attrs["name"]] = self.resolveValue(node.attrs["value"])
@@ -1249,7 +1271,11 @@ class XMLInclude:
                 # a screen without a size (position="fill") covers the whole output: without this it
                 # would keep the size of whichever earlier screen happened to declare one
                 self.globals["$screen_width"], self.globals["$screen_height"] = self.output_size
-            self.current_screen = node.attrs.get("name", "?")
+            # the screen the warnings name: a screen of its own (a screen_* file, or one in the skin file itself), not the root
+            # <screen> of a part (screenpart_* and the like), which is dropped where it is included - its elements belong to
+            # the screen that includes it, and that screen's elements after the include are not the part's
+            if not self.isPartFile():
+                self.current_screen = node.attrs.get("name", "?")
 
         if node.tag == "layout":
             if node.children is None and node.text is None:
@@ -1377,6 +1403,9 @@ def parseArgs(argv):
     parser.add_argument("--redundant", dest="redundant", default=None, metavar="FILE",
                         help="write to FILE which attributes of the sources are the same as the defaults (needs --marks): "
                              "one line per source element and attribute: path:line, attribute, how often compiled, how often redundant")
+    parser.add_argument("-n", dest="names", action="append", default=None, metavar="NAME",
+                        help="compile only the screen of this name (repeatable), wherever it is defined: the member of a "
+                             "screenfamily, a screen_<NAME> file, a screen of the skin or of another file - see xmlcompilescreen")
     parser.add_argument("-s", dest="screens", action="append", default=None, metavar="SCREEN",
                         help="compile only this screen_* file (name with or without extension, repeatable); the "
                              "other screen_* includes of the source file are skipped - see xmlcompilescreen")
@@ -1408,17 +1437,21 @@ def xmlinc(argv):
         inc.redundant_report = {}
     if args.screens:
         inc.screen_filter = {os.path.splitext(os.path.basename(s))[0] for s in args.screens}
+    if args.names:
+        inc.screen_names = set(args.names)
     result = inc.processFile(0, srcinfile)
 
     lines = []
     nodes = result if isinstance(result, list) else [result]
-    if inc.screen_filter:
-        # only the screens of the files asked for: the other files of the skin that define screens (not named
-        # screen_*) were compiled too, as their content is not known before
+    if inc.screen_filter or inc.screen_names:
+        # only the screens of the files (and the names) asked for: the other files of the skin that define screens (not
+        # named screen_*) were compiled too, as their content is not known before
+        names = inc.screen_names or set()
         for node in nodes:
             if isinstance(node, Element) and node.children:
                 node.children = [c for c in node.children
-                                 if not (isinstance(c, Element) and c.tag == "screen" and id(c) not in inc.target_screens)]
+                                 if not (isinstance(c, Element) and c.tag == "screen" and id(c) not in inc.target_screens
+                                         and c.attrs.get("name") not in names)]
     for node in nodes:
         renderNode(node, lines)
     output = "\n".join(lines) + "\n"

@@ -1,14 +1,16 @@
 #!/bin/bash
-# Compiles one screen_*.ymlinc (or .xmlinc) and puts the result into the skin.xml of the last full build, in place of
-# the screen of the same name: for debugging a screen without compiling all the others.
+# Compiles one screen and puts the result into the skin.xml of the last full build, in place of the screen of the same
+# name: for debugging a screen without compiling all the others.
 #
-#   xmlcompilescreen <domain> <screen_file> [srcbase] [dstbase] [cmnbase]
+#   xmlcompilescreen <domain> <screen_file | screen name> [srcbase] [dstbase] [cmnbase]
 #
-# <screen_file> is the name of the screen_* file, with or without extension and path. The skin of the plugin is
-# compiled as xmlcompile does it, except that the other screen_* files it includes are skipped, and only the
-# screen(s) of the file are written to $dstbase/<domain>/src/skin/<skin>/skin.xml. The rest of that skin.xml is not
-# touched: it needs a full compile (ymlcompile) first, and again when something else than the screen changed
-# (the globals, a part another screen uses, ...).
+# <screen_file> is the name of a screen_* file, with or without extension and path: its screen(s). A screen name (not
+# screen_...) is the screen of that name, wherever the skin defines it: a member of a screenfamily of skin.yml (e.g.
+# SecondInfoBar), a screen_<name> file, a screen of the skin itself. The skin of the plugin is compiled as xmlcompile does
+# it, except that the other screens are skipped, and only the screen(s) asked for are written to
+# $dstbase/<domain>/src/skin/<skin>/skin.xml. Every .zmlinc of the skin (and of Common) that is newer than its .ymlinc is
+# expanded first: the screen, the bodies and parts it includes. The rest of that skin.xml is not touched: it needs a full
+# compile (ymlcompile) first, and again when something else than the screen changed (the globals, ...).
 . "$(dirname "$0")/common"
 
 domain=$("$(dirname "$0")/getdomain" "$1")
@@ -20,9 +22,14 @@ echo "Domain: $domain"
 
 screen=$(basename "$2")
 screen="${screen%.*}"
-if [[ $screen != screen_* ]]; then
-	echo "Usage: $0 <domain> <screen_file> [srcbase] [dstbase] [cmnbase]"
+if [ -z "$screen" ]; then
+	echo "Usage: $0 <domain> <screen_file | screen name> [srcbase] [dstbase] [cmnbase]"
 	exit 1
+fi
+if [[ $screen == screen_* ]]; then
+	select=(-s "$screen")
+else
+	select=(-n "$screen")
 fi
 echo "Screen: $screen"
 
@@ -67,16 +74,21 @@ for file in "$dstskin/"*; do
 		python "$scriptdir/src/xmlpretty.py" -i "$srcskin/$skin/skin.xml" -o "$srcskin/$skin/skin.xml"
 	fi
 
-	# the screen itself: a .zmlinc is expanded to .ymlinc when it is newer (.ymlinc to .xmlinc is done by xmlinc)
+	# a .zmlinc is expanded to .ymlinc when it is newer: the screen, and the bodies and parts it includes (.ymlinc to
+	# .xmlinc is done by xmlinc)
 	for dir in "$srcskin/$skin" "$srcskin" "$cmnskin/$skin" "$cmnskin"; do
-		if [ -f "$dir/$screen.zmlinc" ] && { [ ! -f "$dir/$screen.ymlinc" ] || [ "$dir/$screen.zmlinc" -nt "$dir/$screen.ymlinc" ]; }; then
-			echo "expanding $dir/$screen.zmlinc..."
-			python "$scriptdir/src/zml2yml.py" -i "$dir/$screen.zmlinc"
-		fi
+		for zml in "$dir"/*.zmlinc; do
+			[ -f "$zml" ] || continue
+			yml="${zml%.zmlinc}.ymlinc"
+			if [ ! -f "$yml" ] || [ "$zml" -nt "$yml" ]; then
+				echo "expanding $zml..."
+				python "$scriptdir/src/zml2yml.py" -i "$zml"
+			fi
+		done
 	done
 
 	echo "compiling $screen of $srcskin/$skin/skin.xml..."
-	python "$scriptdir/src/xmlinc.py" -i "$srcskin/$skin/skin.xml" -o "$tmp" -d "$dstskin/$skin" -c "$cmnskin/$skin" -s "$screen"
+	python "$scriptdir/src/xmlinc.py" -i "$srcskin/$skin/skin.xml" -o "$tmp" -d "$dstskin/$skin" -c "$cmnskin/$skin" "${select[@]}"
 	sed -i 's/%PLUGIN%/'$domain'/g' "$tmp"
 	python "$scriptdir/src/xmlpretty.py" -i "$tmp" -o "$tmp"
 	python "$scriptdir/src/xmlscreen.py" -i "$tmp" -o "$dstskin/$skin/skin.xml"

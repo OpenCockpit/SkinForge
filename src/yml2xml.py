@@ -31,6 +31,9 @@
 #     kwargs use) is accepted the same way, without a "cell" wrapper.
 #     Entries are {call: Name, args: [...]} and/or {call: Name, kwargs: {...}}
 #     mappings, each rendered back to "Name(*args, **kwargs)" Python source.
+#   - a "convert" node holding "cells" (a mapping of style names to such
+#     cells, sharing one "fonts" list) is the "templates" form of
+#     TemplatedMultiContent, one template per style - see fromDomainCells().
 #   - a plain <convert type="X">text</convert> (no "cell" or template keys)
 #     is just an ordinary text-content element and goes through the normal
 #     path.
@@ -69,6 +72,11 @@ TEMPLATE_KEYS = (
     "scrollbarMode", "itemWidth", "orientation",
 )
 RAW_KWARG_KEYS = {"call", "flags", "direction"}
+# the keys of a "progress" field that are passed on to MultiContentEntryProgress as they are (cornerRadius/cornerEdges: rounded
+# corners, like itemCornerRadius)
+PROGRESS_FIELD_KEYS = ("borderWidth", "foreColor", "foreColorSelected", "backColor", "backColorSelected", "cornerRadius", "cornerEdges")
+# the keys of a "rect" field (MultiContentEntryRectangle: a filled, framed or rounded rectangle, e.g. the track behind a progress bar)
+RECT_FIELD_KEYS = ("backgroundColor", "backgroundColorSelected", "borderWidth", "borderColor", "borderColorSelected", "cornerRadius", "cornerEdges")
 INDENT = "\t"
 BARE_VAR_RE = re.compile(r"^\$\w+$")
 # "%" only counts between two operands, so a trailing/leading "%" (e.g. "50%") is not a formula
@@ -503,10 +511,25 @@ def renderConvertTemplate(body):
             name, expr = parseVarBinding(v)
             lines.append(f"{INDENT * 2}{name} := {expr},")
         lines.append(f"{INDENT}),")
-    lines.append(f'{INDENT}"template": [')
-    for entry in body.get("template", []):
-        lines.append(f"{INDENT * 2}{pyCall(unwrap(entry))},")
-    lines.append(f"{INDENT}],")
+    if "templates" in body:
+        # the styles of TemplatedMultiContent: "name": (itemHeight, [entries], selectionEnabled, scrollbarMode, itemWidth),
+        # where what is not given is None (the converter keeps the value of the list then) and trailing Nones are left out
+        lines.append(f'{INDENT}"templates": {{')
+        for name, style in body["templates"].items():
+            lines.append(f'{INDENT * 2}{pyStr(name)}: ({style.get("itemHeight", 0)}, [')
+            for entry in style.get("template", []):
+                lines.append(f"{INDENT * 3}{pyCall(unwrap(entry))},")
+            extra = [pyVal(style[key]) if key in style else "None" for key in ("selectionEnabled", "scrollbarMode")]
+            extra.append(str(style["itemWidth"]) if "itemWidth" in style else "None")
+            while extra and extra[-1] == "None":
+                extra.pop()
+            lines.append(f"{INDENT * 2}]{''.join(', ' + e for e in extra)}),")
+        lines.append(f"{INDENT}}},")
+    else:
+        lines.append(f'{INDENT}"template": [')
+        for entry in body.get("template", []):
+            lines.append(f"{INDENT * 2}{pyCall(unwrap(entry))},")
+        lines.append(f"{INDENT}],")
 
     pairs = []
     if "fonts" in body:
@@ -710,12 +733,20 @@ def fromDomainField(kind, field, font_index):
         kwargs = {"pos": pos, "size": size, "png": field["value"]}
         if "backcolor" in field:
             kwargs["backcolor"] = field["backcolor"]
-        kwargs["flags"] = field["flags"]
+        if "flags" in field:   # MultiContentEntryPixmapAlpha*'s own default (0) otherwise
+            kwargs["flags"] = field["flags"]
         return {"call": call, "kwargs": kwargs}
+
+    if kind == "rect":
+        kwargs = {"pos": pos, "size": size}
+        for k in RECT_FIELD_KEYS:
+            if k in field:
+                kwargs[k] = field[k]
+        return {"call": "MultiContentEntryRectangle", "kwargs": kwargs}
 
     if kind == "progress":
         kwargs = {"pos": pos, "size": size, "percent": field["value"]}
-        for k in ("borderWidth", "foreColor", "foreColorSelected", "backColor"):
+        for k in PROGRESS_FIELD_KEYS:
             if k in field:
                 kwargs[k] = field[k]
         return {"call": "MultiContentEntryProgress", "kwargs": kwargs}
@@ -723,8 +754,9 @@ def fromDomainField(kind, field, font_index):
     raise ValueError(f"unknown domain field kind: {kind}")
 
 
-def fromDomainCell(cell):
-    fonts, font_index = internFonts(cell)
+def fromDomainCell(cell, shared=None):
+    """shared: (fonts, font_index) of the cells of a "cells" mapping (see fromDomainCells), which share one fonts list."""
+    fonts, font_index = shared if shared is not None else internFonts(cell)
 
     template = []
     if "border" in cell:
@@ -748,6 +780,40 @@ def fromDomainCell(cell):
         if key in cell:
             body[key] = cell[key]
     return body
+
+
+def fromDomainCells(body):
+    """A convert with "cells": a mapping of style names to cells, the "templates" of TemplatedMultiContent (the template of a
+    style the source asks for, "default" otherwise). The cells share the fonts: the convert's own "fonts" list, or the ones
+    their fields name.
+
+        convert:
+          type: "TemplatedMultiContent"
+          fonts: ["md_body_medium"]
+          cells:
+            default: {itemHeight: 45, selectionEnabled: true, scrollbarMode: "showNever", fields: [...]}
+            notselected: {itemHeight: 45, selectionEnabled: false, fields: [...]}
+    """
+    cells = body["cells"]
+    if not isinstance(cells, dict) or "default" not in cells:
+        raise ValueError('a convert with "cells" needs a mapping of styles with a "default" one')
+    merged = {"fields": [f for cell in cells.values() for f in (cell or {}).get("fields", [])]}
+    if "fonts" in body:
+        merged["fonts"] = body["fonts"]
+    borders = [cell["border"] for cell in cells.values() if cell and "border" in cell]
+    if borders:
+        merged["border"] = borders[0]   # internFonts registers the font of one border, the others have to be in "fonts"
+    fonts, font_index = internFonts(merged)
+    templates = {}
+    for name, cell in cells.items():
+        templates[name] = fromDomainCell(cell or {}, (fonts, font_index))
+        templates[name].pop("fonts", None)
+    result = {"templates": templates}
+    if fonts:
+        result["fonts"] = fonts
+    if "itemHeight" in cells["default"]:
+        result["itemHeight"] = cells["default"]["itemHeight"]
+    return result
 
 
 def isIfKey(key, value):
@@ -823,10 +889,10 @@ def renderNode(tag, body, level, lines, mark=None, line=None):
         lines.append(f"{prefix}</defaults>")
         return
 
-    if tag == "convert" and ("cell" in body or any(k in body for k in TEMPLATE_KEYS)):
+    if tag == "convert" and ("cell" in body or "cells" in body or any(k in body for k in TEMPLATE_KEYS)):
         attr_str = renderAttrs(tag, {"type": body.get("type", "")})
         lines.append(f"{prefix}<convert{attr_str}>")
-        template_body = fromDomainCell(body["cell"]) if "cell" in body else body
+        template_body = fromDomainCells(body) if "cells" in body else fromDomainCell(body["cell"]) if "cell" in body else body
         for _line in renderConvertTemplate(template_body).split("\n"):
             lines.append(f"{prefix}{_line}" if _line else "")
         lines.append(f"{prefix}</convert>")
