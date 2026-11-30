@@ -1207,10 +1207,13 @@ class XMLInclude:
         if node.tag == "screenfamily":
             # screens that only differ in name (and title): <screenfamily body="part.xmlinc" ...screen attributes>
             # with one <screen name=... title=.../> per member. Each becomes a complete screen that includes the
-            # body (at bodyPosition, default 0,0).
+            # body like every include: at bodyPosition (default 0,0), in bodyWidth x bodyHeight (default the size of the
+            # screen, $screen_width x $screen_height).
             attrs = dict(node.attrs)
             body = attrs.pop("body")
             body_position = attrs.pop("bodyPosition", "0,0")
+            body_width = attrs.pop("bodyWidth", "$screen_width")
+            body_height = attrs.pop("bodyHeight", "$screen_height")
             screens = []
             for member in node.children or []:
                 if not isinstance(member, Element):
@@ -1221,7 +1224,7 @@ class XMLInclude:
                 merged.update(member.attrs)
                 # a member can hand a value to the body: content="..." is not a screen attribute but the $content of the
                 # body (the name, without extension, of the part a frame body like screenpart_ScreenLarge includes)
-                include_attrs = {"file": body, "position": body_position}
+                include_attrs = {"file": body, "position": body_position, "width": body_width, "height": body_height}
                 if "content" in merged:
                     include_attrs["content"] = merged.pop("content")
                 # and so is every content_<name>="...": a value for the frame about its body (content_dx and content_dy, how

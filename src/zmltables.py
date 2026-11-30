@@ -26,8 +26,9 @@ from FileUtils import readFile, writeFile
 from yml2xml import Commented
 from xmlinc import Element
 
-MARK = "zt:"   # the name of a marker element: zt:<kind>:<fields separated by ":">, numbers only (the compiler evaluates
-               # an attribute with a formula in it); a size is the one of the marker's box
+# the name of a marker element: zt:<kind>:<fields separated by ":">, numbers only (the compiler evaluates an attribute with a
+# formula in it); a size is the one of the marker's box
+MARK = "zt:"
 INCLUDES = ("fonts", "colors", "radii", "frames", "lists", "screenpart_globals", "globals", "display_globals")
 TABLE_RE = re.compile(r'^(?P<indent>[ \t]*)-\s+table:\s*$')
 ROW_RE = re.compile(r'^(?P<indent>[ \t]*)-\s+row:\s*$')
@@ -39,14 +40,14 @@ TABLE_COLORS = ["#1f5fbf", "#c0392b", "#1e8449", "#8e44ad", "#b9770e"]
 FONT_W = 6.6   # the width of a character of the labels (monospace, 11 px)
 
 
-def annotate(text):
+def annotate(source):
     """The source with the line of every table and cell in it (a key __line of the table/cell, which layoutTable
     leaves alone), and {line of a table: [line of each of its rows]}. Not the tables in a list (their cells are the
     fields of a template)."""
     out, rowLines = [], {}
     tables = []      # (indent, line) of the tables the current line is in
     listIndent = None
-    for number, line in enumerate(text.split("\n"), 1):
+    for number, line in enumerate(source.split("\n"), 1):
         indent = len(line) - len(line.lstrip(" \t"))
         if line.strip() and listIndent is not None and indent <= listIndent:
             listIndent = None

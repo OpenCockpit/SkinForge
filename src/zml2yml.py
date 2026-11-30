@@ -684,7 +684,7 @@ def expandBlocks(text, itemRe, build, what, reported=None):
             parsed = YamlParser("\n".join(block)).parseDocument()
             _tag, value = unwrapItem(parsed[0])
             made = build(value)
-        except (TableError, ValueError, IndexError, TypeError) as err:
+        except (ValueError, IndexError, TypeError) as err:   # (a TableError is a ValueError)
             key = "\n".join(block)
             if reported is None or key not in reported:
                 print(f"ERROR: {what} at line {i + 1}: {err} - left as it is")
