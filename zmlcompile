@@ -1,4 +1,10 @@
 #!/bin/bash
+# zmlcompile <domain> [srcbase] [dstbase] [cmnbase]
+# Compiles the skins of a domain from their ZAML (or YAML) sources, without .yml/.ymlinc in between:
+#   1. skin.zml -> skin.xml (zml2xmldomain: zml2xml; skin.yml -> skin.xml with yml2xml where there is no skin.zml),
+#      when a skin.zml/skin.yml changed or there is no skin.xml yet
+#   2. xmlinc compiles skin.xml into the rel tree; the .xmlinc it includes are generated on demand from the .zmlinc
+#      (expanded in memory, as zml2xml does it) or, without one, from the .ymlinc - in the plugin's tree and in Common
 . "$(dirname "$0")/common"
 
 domain=$("$(dirname "$0")/getdomain" "$1")
@@ -16,6 +22,7 @@ dstroot=$dstbase/$domain
 srcskin=$srcroot/src/skin
 dstskin=$dstroot/src/skin
 cmnroot=$cmnbase/Common
+cmnskin=$cmnroot/src/skin
 
 scriptdir=$(dirname "$0")
 
@@ -33,28 +40,26 @@ for file in "$dstskin/"*; do
 	if [ ! -f "$srcskin/$skin/skin.xml" ] && [ ! -f "$srcskin/$skin/skin.yml" ] && [ ! -f "$srcskin/$skin/skin.zml" ]; then
 		echo "skin: $skin: no skin.xml, skin.yml or skin.zml in $srcskin/$skin, skipping"
 		continue
+	fi
+	echo "skin: $skin"
+
+	# convert the full documents (skin.zml/skin.yml -> skin.xml) if one changed or there is no skin.xml; the includes
+	# are not converted here, xmlinc does that on demand
+	if [ ! -f "$srcskin/$skin/skin.xml" ] || [ -n "$(git -C "$srcroot" status --porcelain -- "src/skin/*.zml" "src/skin/*.yml" "src/skin/$skin/*.zml" "src/skin/$skin/*.yml" 2>/dev/null)" ]; then
+		echo "src zml/yml changed or no skin.xml, converting..."
+		(cd "$srcroot" && "$scriptdir/zml2xmldomain" . "$skin" "$srcbase") || exit 1
+		(cd "$srcroot" && "$scriptdir/xmlprettydomain" . "$skin" "$srcbase")
 	else
-		echo "skin: $skin"
+		echo "src zml/yml unchanged, skipping conversion"
+	fi
 
-		# expand zml to yml if a *.zml/*.zmlinc changed in cmn for this variant
-		if [ -n "$(git -C "$cmnroot" status --porcelain -- "src/skin/*.zml" "src/skin/*.zmlinc" "src/skin/$skin/*.zml" "src/skin/$skin/*.zmlinc" 2>/dev/null)" ]; then
-			echo "cmn zml changed, expanding..."
-			(cd "$cmnroot" && "$scriptdir/zml2ymldomain" . "$skin" "$cmnbase")
-		else
-			echo "cmn zml unchanged, skipping expansion"
-		fi
-
-		# expand zml to yml if a *.zml/*.zmlinc changed in src for this variant
-		if [ -n "$(git -C "$srcroot" status --porcelain -- "src/skin/*.zml" "src/skin/*.zmlinc" "src/skin/$skin/*.zml" "src/skin/$skin/*.zmlinc" 2>/dev/null)" ]; then
-			echo "src zml changed, expanding..."
-			(cd "$srcroot" && "$scriptdir/zml2ymldomain" . "$skin" "$srcbase")
-		else
-			echo "src zml unchanged, skipping expansion"
-		fi
+	# compile the xml source
+	if [ -f "$srcskin/$skin/skin.xml" ]; then
+		echo "compiling $dstskin/$skin/skin.xml..."
+		"$scriptdir/xmlinc" "$srcskin/$skin/skin.xml" "$dstskin/$skin/skin.xml" "$dstskin/$skin" "$cmnskin/$skin"
+		sed -i 's/%PLUGIN%/'$domain'/g' "$dstskin/$skin/skin.xml"
+		"$scriptdir/xmlpretty" "$dstskin/$skin/skin.xml" "$dstskin/$skin/skin.xml"
+	else
+		echo "no skin.xml at $dstskin/$skin, skipping compile"
 	fi
 done
-
-# hand off to ymlcompile for the yml->xml+ conversion, xmlinc compile, and
-# xmlpretty reformat - zmlcompile's own job ends once .zml/.zmlinc sources
-# have been expanded down to plain .yml/.ymlinc
-"$scriptdir/ymlcompile" "$1" "$srcbase" "$dstbase" "$cmnbase"

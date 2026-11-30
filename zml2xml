@@ -1,0 +1,49 @@
+#!/bin/bash
+# zml2xml <.zml/.zmlinc file> [dst .xml/.xmlinc file] [--keep-yml]
+# Converts a ZAML source to XML+ in one go: zml2yml expands its loops, tables and lists to YAML, yml2xml converts that
+# to XML+ (.zml -> .xml, .zmlinc -> .xmlinc). With no dst the result is written next to the source. The YAML in between
+# is a temporary file that is removed afterwards; with --keep-yml it is written next to the source instead (.yml/.ymlinc,
+# what zml2ymldomain makes of it as well).
+scriptdir="$(dirname "$0")"
+usage="$0 <.zml/.zmlinc file> [dst .xml/.xmlinc file] [--keep-yml]"
+src="$1"
+if [ -z "$src" ] || [ ! -f "$src" ]; then
+	echo "$usage"
+	exit 1
+fi
+shift
+case "${src##*.}" in
+zml) inc="" ;;
+zmlinc) inc="inc" ;;
+*)
+	echo "$0: '$src' is not a .zml/.zmlinc file"
+	exit 1
+	;;
+esac
+dst=""
+keep=""
+for arg in "$@"; do
+	case "$arg" in
+	--keep-yml) keep=1 ;;
+	-*)
+		echo "$usage"
+		exit 1
+		;;
+	*) dst="$arg" ;;
+	esac
+done
+base="${src%.*}"
+dst="${dst:-$base.xml$inc}"
+
+if [ -n "$keep" ]; then
+	yml="$base.yml$inc"
+else
+	tmp="$(mktemp -d)" || exit 1
+	trap 'rm -rf "$tmp"' EXIT
+	# the same name as the source, only the extension tells yml2xml a whole skin (.yml) from a part of one (.ymlinc)
+	yml="$tmp/$(basename "$base").yml$inc"
+fi
+
+python "$scriptdir"/src/zml2yml.py -i "$src" -o "$yml" || exit 1
+python "$scriptdir"/src/yml2xml.py -i "$yml" -o "$dst" || exit 1
+echo "zml2xml: $src -> $dst"

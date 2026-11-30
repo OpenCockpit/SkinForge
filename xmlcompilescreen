@@ -8,9 +8,9 @@
 # screen_...) is the screen of that name, wherever the skin defines it: a member of a screenfamily of skin.yml (e.g.
 # SecondInfoBar), a screen_<name> file, a screen of the skin itself. The skin of the plugin is compiled as xmlcompile does
 # it, except that the other screens are skipped, and only the screen(s) asked for are written to
-# $dstbase/<domain>/src/skin/<skin>/skin.xml. Every .zmlinc of the skin (and of Common) that is newer than its .ymlinc is
-# expanded first: the screen, the bodies and parts it includes. The rest of that skin.xml is not touched: it needs a full
-# compile (ymlcompile) first, and again when something else than the screen changed (the globals, ...).
+# $dstbase/<domain>/src/skin/<skin>/skin.xml. The screen, the bodies and parts it includes are converted from their
+# .zmlinc (or .ymlinc) on demand by xmlinc. The rest of that skin.xml is not touched: it needs a full compile
+# (zmlcompile) first, and again when something else than the screen changed (the globals, ...).
 . "$(dirname "$0")/common"
 
 domain=$("$(dirname "$0")/getdomain" "$1")
@@ -57,34 +57,30 @@ for file in "$dstskin/"*; do
 	[ -d "$file" ] || continue
 	skin=$(basename "$file")
 
-	if [ ! -f "$srcskin/$skin/skin.xml" ] && [ ! -f "$srcskin/$skin/skin.yml" ]; then
+	if [ ! -f "$srcskin/$skin/skin.xml" ] && [ ! -f "$srcskin/$skin/skin.yml" ] && [ ! -f "$srcskin/$skin/skin.zml" ]; then
 		continue
 	fi
 	echo "skin: $skin"
 
 	if [ ! -f "$dstskin/$skin/skin.xml" ]; then
-		echo "no skin.xml at $dstskin/$skin: compile the skin completely first (ymlcompile)"
+		echo "no skin.xml at $dstskin/$skin: compile the skin completely first (zmlcompile)"
 		continue
 	fi
 
-	# the skin.xml of the source (generated from skin.yml) is only converted again when skin.yml is newer
-	if [ -f "$srcskin/$skin/skin.yml" ] && { [ ! -f "$srcskin/$skin/skin.xml" ] || [ "$srcskin/$skin/skin.yml" -nt "$srcskin/$skin/skin.xml" ]; }; then
-		echo "converting $srcskin/$skin/skin.yml..."
-		python "$scriptdir/src/yml2xml.py" -i "$srcskin/$skin/skin.yml"
-		python "$scriptdir/src/xmlpretty.py" -i "$srcskin/$skin/skin.xml" -o "$srcskin/$skin/skin.xml"
-	fi
-
-	# a .zmlinc is expanded to .ymlinc when it is newer: the screen, and the bodies and parts it includes (.ymlinc to
-	# .xmlinc is done by xmlinc)
-	for dir in "$srcskin/$skin" "$srcskin" "$cmnskin/$skin" "$cmnskin"; do
-		for zml in "$dir"/*.zmlinc; do
-			[ -f "$zml" ] || continue
-			yml="${zml%.zmlinc}.ymlinc"
-			if [ ! -f "$yml" ] || [ "$zml" -nt "$yml" ]; then
-				echo "expanding $zml..."
-				python "$scriptdir/src/zml2yml.py" -i "$zml"
+	# the skin.xml of the source (generated from skin.zml, or skin.yml) is only converted again when its source is newer;
+	# the .zmlinc of the screen and of what it includes are converted by xmlinc on demand
+	for full in "$srcskin/$skin/skin.zml" "$srcskin/$skin/skin.yml"; do
+		[ -f "$full" ] || continue
+		if [ ! -f "$srcskin/$skin/skin.xml" ] || [ "$full" -nt "$srcskin/$skin/skin.xml" ]; then
+			echo "converting $full..."
+			if [ "${full##*.}" = "zml" ]; then
+				"$scriptdir/zml2xml" "$full" "$srcskin/$skin/skin.xml"
+			else
+				python "$scriptdir/src/yml2xml.py" -i "$full"
 			fi
-		done
+			python "$scriptdir/src/xmlpretty.py" -i "$srcskin/$skin/skin.xml" -o "$srcskin/$skin/skin.xml"
+		fi
+		break   # skin.zml wins over a skin.yml generated from it
 	done
 
 	echo "compiling $screen of $srcskin/$skin/skin.xml..."

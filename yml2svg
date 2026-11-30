@@ -5,7 +5,7 @@
 # Includes (<xmlinc>) are looked up in the directory of the source, or in --srcdir if given; a .ymlinc
 # include is converted on demand like in a real build. fonts, colors, radii, frames, lists,
 # screenpart_globals, globals (the plugin's own, after the shared ones: it wins) and display_globals (fonts and colors of a front panel skin) of the shared
-# Common/src/skin (next to this tool's directory) and then of that directory (.xmlinc, or else .ymlinc) are included automatically if present.
+# Common/src/skin (next to this tool's directory) and then of that directory (.xmlinc, or else .zmlinc, or else .ymlinc) are included automatically if present.
 # Without -c, includes are also looked up in Common/src/skin/<skin>, then Common/src/skin, like the build does.
 scriptdir="$(dirname "$0")"
 src="$1"
@@ -48,21 +48,31 @@ extra=()
 # the shared definitions first, the plugin's own after them: it wins
 incdirs=()
 [ -n "$commondir" ] && [ "$commondir" != "$(cd "$srcdir" && pwd)" ] && incdirs+=("$commondir")
+# the shared definitions of the skin variant: Common/src/skin/<skin> (where they are), like the build looks them up
+cmnvariant="$commondir/$(basename "$(cd "$srcdir" && pwd)")"
+[ -n "$commondir" ] && [ -d "$cmnvariant" ] && [ "$cmnvariant" != "$(cd "$srcdir" && pwd)" ] && incdirs+=("$cmnvariant")
 incdirs+=("$srcdir")
 for incdir in "${incdirs[@]}"; do
 	for inc in fonts colors radii frames lists screenpart_globals globals display_globals; do
 		[ "$inc" = "$(basename "${src%.*}")" ] && continue   # not the file itself
 		if [ -f "$incdir/$inc.xmlinc" ]; then
 			extra+=(--include "$incdir/$inc.xmlinc")
-		elif [ -f "$incdir/$inc.ymlinc" ]; then
+		elif [ -f "$incdir/$inc.zmlinc" ] || [ -f "$incdir/$inc.ymlinc" ]; then
 			# a caller that draws many files of one directory (gitupdateskin) sets YML2SVG_CACHE: converted once there
 			cache="$tmp/inc/$(echo "$incdir" | tr '/:' '__')"
 			if [ -n "$YML2SVG_CACHE" ]; then
 				cache="$YML2SVG_CACHE/$(echo "$incdir" | tr '/:' '__')"
 			fi
 			mkdir -p "$cache"
-			if [ ! -f "$cache/$inc.xmlinc" ] || [ "$incdir/$inc.ymlinc" -nt "$cache/$inc.xmlinc" ]; then
-				python "$scriptdir"/src/yml2xml.py --marks -i "$incdir/$inc.ymlinc" -o "$cache/$inc.xmlinc" || exit 1
+			source="$incdir/$inc.ymlinc"
+			[ -f "$incdir/$inc.zmlinc" ] && source="$incdir/$inc.zmlinc"   # the source of the .ymlinc: it wins
+			if [ ! -f "$cache/$inc.xmlinc" ] || [ "$source" -nt "$cache/$inc.xmlinc" ]; then
+				if [ "${source##*.}" = "zmlinc" ]; then
+					python "$scriptdir"/src/zml2yml.py -i "$source" -o "$cache/$inc.ymlinc" || exit 1
+					python "$scriptdir"/src/yml2xml.py --marks -i "$cache/$inc.ymlinc" -o "$cache/$inc.xmlinc" || exit 1
+				else
+					python "$scriptdir"/src/yml2xml.py --marks -i "$source" -o "$cache/$inc.xmlinc" || exit 1
+				fi
 			fi
 			extra+=(--include "$cache/$inc.xmlinc")
 		fi

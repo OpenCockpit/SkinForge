@@ -14,12 +14,12 @@ import tempfile
 from FileUtils import readFile, writeFile
 
 
-# .xmlinc files are generated from their .ymlinc source and not kept in git:
-# when the include search finds no .xmlinc, the .ymlinc beside it is
-# converted (yml2xml, then xmlpretty - the same two steps ymlcompile used to
-# run into the source tree) into a temporary directory that is removed when
-# this run ends.
-_generated_xmlinc = {}   # source .ymlinc path -> generated temp .xmlinc path
+# .xmlinc files are generated from their .zmlinc/.ymlinc source and not kept in git:
+# when the include search finds no .xmlinc, the .zmlinc beside it is
+# converted (zml2yml in memory, yml2xml, then xmlpretty - what zml2xml does,
+# no .ymlinc is written), else the .ymlinc beside it (yml2xml, then xmlpretty),
+# into a temporary directory that is removed when this run ends.
+_generated_xmlinc = {}   # source .zmlinc/.ymlinc path -> generated temp .xmlinc path
 markFullPath = False     # --marks: the _src of an element names the .ymlinc with its whole path (see --redundant)
 markSources = False      # xml2svg sets it: the generated .xmlinc carry _src="file:line" attributes (see yml2xml.py)
 reportOnlyAttrs = None   # xml2svg sets it: an unknown $var is only an error in these attributes (None: in all of them)
@@ -32,13 +32,16 @@ def _removeGeneratedDir():
 
 
 def generateXmlinc(xmlinc_path):
-    """Return the path of a temporary .xmlinc generated from the .ymlinc that
-    belongs to *xmlinc_path*, or None if there is no such .ymlinc."""
+    """Return the path of a temporary .xmlinc generated from the .zmlinc (or,
+    without one, the .ymlinc) that belongs to *xmlinc_path*, or None if there
+    is neither. A .zmlinc is the source the .ymlinc beside it is generated
+    from, so it wins: the .ymlinc may be older than it."""
     global _generated_dir  # pylint: disable=global-statement
     base, ext = os.path.splitext(xmlinc_path)
     if ext != ".xmlinc":
         return None
-    yml_path = base + ".ymlinc"
+    zml_path = base + ".zmlinc"
+    yml_path = zml_path if os.path.isfile(zml_path) else base + ".ymlinc"
     if not os.path.isfile(yml_path):
         return None
     key = os.path.normpath(yml_path)
@@ -47,6 +50,7 @@ def generateXmlinc(xmlinc_path):
 
     from yml2xml import yml2xml    # imported here: only needed on demand
     from xmlpretty import process_file
+    from zml2yml import zml2yml
 
     if _generated_dir is None:
         _generated_dir = tempfile.mkdtemp(prefix="xmlinc_")
@@ -59,7 +63,10 @@ def generateXmlinc(xmlinc_path):
     out = os.path.join(out_dir, os.path.basename(base) + ".xmlinc")
     print(f"==> generating {out} from {yml_path}")
     mark = (os.path.normpath(yml_path) if markFullPath else os.path.basename(yml_path)) if markSources else None
-    writeFile(out, yml2xml(readFile(yml_path), False, mark))
+    text = readFile(yml_path)
+    if yml_path == zml_path:
+        text = zml2yml(text)   # the loops, tables and lists expanded (the lines of a mark are the ones of the expanded text)
+    writeFile(out, yml2xml(text, False, mark))
     process_file(out, out)
     _generated_xmlinc[key] = out
     return out

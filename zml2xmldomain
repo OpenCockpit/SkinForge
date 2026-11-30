@@ -1,0 +1,34 @@
+#!/bin/bash
+# zml2xmldomain <domain-or-.> [skin] [base]
+# Converts the full documents of a domain's skin to XML+: skin.zml -> skin.xml with zml2xml (zml2yml, then yml2xml,
+# without a .yml in between), or skin.yml -> skin.xml with yml2xml if there is no skin.zml. The includes are not
+# converted: xmlinc generates the .xmlinc it needs on demand from the .zmlinc (or .ymlinc), into a temp dir.
+. "$(dirname "$0")/common"
+
+domain=$("$(dirname "$0")/getdomain" "$1")
+echo "Domain: $domain"
+if [ -z "$domain" ]; then
+	echo "Error: not inside a recognized git/dev or git/rel domain directory"
+	exit 1
+fi
+
+skin="${2:-default}"
+base="${3:-$GIT_DEV}"
+git="$base/$domain"
+echo git: $git
+
+for dir in "$git/src/skin" "$git/src/skin/$skin"; do
+	for file in "$dir"/*.zml; do
+		if [ -f "$file" ]; then
+			echo "Processing $file..."
+			"$(dirname "$0")"/zml2xml "$file" || exit 1
+		fi
+	done
+	for file in "$dir"/*.yml; do
+		# a .yml that has a .zml beside it is generated from it (zml2ymldomain): the .zml was converted above
+		if [ -f "$file" ] && [ ! -f "${file%.yml}.zml" ]; then
+			echo "Processing $file..."
+			python "$(dirname "$0")"/src/yml2xml.py -i "$file" || exit 1
+		fi
+	done
+done
