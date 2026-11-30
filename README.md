@@ -8,10 +8,9 @@ SkinForge is a skin design kit that encompasses
 - a high level skin definition language, ZAML
 - an offline skin compiler that compiles it down to the plain, flat XML enigma2 actually loads
 
-## Language levels
+## ZAML (Zenith Advanced Markup Language)
 
-0. **XML**: the flat XML enigma2 itself understands: what the compiler produces.
-1. **ZAML** (Zenith Advanced Markup Language): the language a skin is written in (`skin.zml` and the `*.zmlinc` parts it includes). It describes the elements of an enigma2 skin in YAML, with includes with parameters, variables, relative positioning, frames, formulas, default widgets and compile-time checks of colors, variables and font heights, plus a `for` loop for repeated blocks, a `table` that lays elements out in rows and columns, like the tables of HTML, LaTeX or XAML, and a `list` whose rows are such a table (`zmlcompile`).
+ZAML is the language a skin is written in (`skin.zml` and the `*.zmlinc` parts it includes). It describes the elements of an enigma2 skin in ZAML, with includes, parameters, variables, relative positioning, frames, formulas, default widgets and compile-time checks of colors, variables and font heights, plus `for` loop for repeated blocks, `table` that lays elements out in rows and columns, like the tables of HTML, LaTeX or XAML, and `list` whose rows are such a table. `zmlcompile` is the compiler that compiles high level ZAML to low level XML.
 
 ```mermaid
 flowchart TD
@@ -44,11 +43,6 @@ To debug a single screen without compiling all the others, compile the skin comp
 ```
 xmlcompilescreen <domain> <screen_file> [srcbase] [dstbase] [cmnbase]
 ```
-
-The other screens are not touched, so a change somewhere else (the globals, a part several screens include) needs a
-full compile.
-
-`zml2xml <.zml/.zmlinc file>` converts a single file to XML, with its loops, tables and lists expanded.
 
 ## Wiki
 - https://github.com/xcentaurix/SkinForge/wiki
