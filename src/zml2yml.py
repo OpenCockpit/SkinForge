@@ -165,7 +165,7 @@ import os
 import re
 import sys
 from FileUtils import readFile, writeFile
-from yml2xml import YamlParser, Commented, HexInt
+from yml2xml import YamlParser, Commented, HexInt, INCLUDE_TAGS
 
 
 FOR_ITEM_RE = re.compile(r'^(?P<indent>[ \t]*)-\s+for:\s*$')
@@ -405,7 +405,7 @@ def placeInCell(tag, body, x, y, w, h):
         a, b = splitPair(body["size"])
         sw, sh = cellSizeComponent(a, w), cellSizeComponent(b, h)
         body["size"] = f"{sw},{sh}"
-    elif tag != "xmlinc":
+    elif tag not in INCLUDE_TAGS:
         sw, sh = w, h
         body["size"] = f"{sw},{sh}"
     else:
@@ -432,6 +432,13 @@ def items(value):
     return value if isinstance(value, list) else [value]
 
 
+def plainList(value):
+    """A list of values, written short ([85, "*"]) or long (one "- 85" a line, which the parser gives as Commented items)."""
+    if not isinstance(value, list):
+        return value
+    return [v.value if isinstance(v, Commented) else v for v in value]
+
+
 def unwrapItem(item):
     value = item.value if isinstance(item, Commented) else item
     if not isinstance(value, dict) or len(value) != 1:
@@ -450,8 +457,8 @@ def layoutTable(table):
     """The elements of the cells of a table, placed: a list of Commented({tag: body})."""
     if not isinstance(table, dict):
         raise TableError("a table needs columns, rows and a body")
-    columns = table.get("columns")
-    rows = table.get("rows")
+    columns = plainList(table.get("columns"))
+    rows = plainList(table.get("rows"))
     if not isinstance(columns, list) or not columns:
         raise TableError("columns: [width, ...] is missing")
     if not isinstance(rows, list) or not rows:
@@ -625,15 +632,18 @@ def buildList(spec):
     # the template needs the list of its fonts (a field refers to one by its place in it): by default the ones its fields
     # name - yml2xml makes it from the fields itself only for fonts written as "Family;Size", not for the names of the skin
     if "item" in spec:
+        listFonts = plainList(spec.pop("fonts", None))   # the fonts can be given to the list, as with items, or to the item
         cell, fonts = buildCell(spec.pop("item"), listWidth, "")
-        if "fonts" not in cell and fonts:
-            cell["fonts"] = [Commented(font) for font in fonts]
+        if listFonts and "fonts" in cell:
+            raise TableError("fonts are given to the list and to its item: give them once")
+        if "fonts" not in cell and (listFonts or fonts):
+            cell["fonts"] = [Commented(font) for font in (listFonts or fonts)]
         convert = {"type": converter, "cell": cell}
     else:
         items_ = spec.pop("items")
         if not isinstance(items_, dict) or "default" not in items_:
             raise TableError('items: a mapping of styles to items, with a "default" one')
-        fonts = spec.pop("fonts", None)   # shared by the styles
+        fonts = plainList(spec.pop("fonts", None))   # shared by the styles
         cells = {}
         named = []
         resolved = {}

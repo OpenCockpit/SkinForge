@@ -88,6 +88,9 @@ NUMERIC_FORMULA_RE = re.compile(r"^[\d\s().+\-*/%]+$")
 NUMERIC_BINARY_OP_RE = re.compile(r"[\d)]\s*[+\-*/%]\s*[\d(.]")
 # attributes whose segments are coordinates, where literal-only arithmetic can only mean a formula
 COORD_ATTRS = {"position", "size", "offset", "bodyPosition"}
+# attributes that hold Python, which enigma2 evaluates itself (the template of a ServiceList, like the text of a <convert>): their
+# arithmetic is no formula of the compiler
+PYTHON_ATTRS = {"template"}
 
 YAML_ESCAPES = {"\\": "\\", '"': '"', "n": "\n", "t": "\t", "r": "\r"}
 
@@ -131,6 +134,10 @@ MARK_ATTR = "_src"
 # The <screen> root of a file that is a part (screenpart_ and the like, not screen_*, which is a screen of its own, see xmlinc's
 # warnDiscardedScreenAttrs) is dropped where the file is included: it is not drawn and has no attributes that count except name,
 # frame, size and resolution, so it gets no mark (an _src there would be reported as a root attribute without effect).
+# The include of ZAML is "include"; the compiler knows it as <xmlinc>, the name it has always had in the XML (and that a source
+# still may use).
+INCLUDE_TAGS = {"include", "xmlinc"}
+
 NO_MARK_TAGS = {"xmlinc", "global", "local", "param", "default", "defaults", "screenfamily", "layout", "applet", "convert"}
 
 
@@ -403,7 +410,7 @@ def wrapEval(value, attr=None):
     A segment ending in an image extension is a file path (e.g.
     "IS_HD:$imagepath/icon_hd.png"), whose "/" is a directory separator,
     not division - never a formula."""
-    if not isinstance(value, str) or ("$" not in value and attr not in COORD_ATTRS):
+    if not isinstance(value, str) or attr in PYTHON_ATTRS or ("$" not in value and attr not in COORD_ATTRS):
         return value
     return ",".join(
         f"eval({seg})" if isFormulaSegment(seg, attr) else seg
@@ -874,6 +881,8 @@ def expandIfBlocks(tag, body):
 
 
 def renderNode(tag, body, level, lines, mark=None, line=None):
+    if tag == "include":
+        tag = "xmlinc"
     body = body or {}
     prefix = INDENT * level
 
