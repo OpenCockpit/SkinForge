@@ -20,8 +20,6 @@ zmlcompile <domain> [srcbase] [dstbase] [cmnbase]
 
 ## Documentation
 
-The [wiki](https://github.com/OpenCockpit/SkinForge/wiki):
-
 | Page | Content |
 |---|---|
 | [Getting started](https://github.com/OpenCockpit/SkinForge/wiki/Getting-Started) | installation, the directories, compiling a skin or a single screen |
