@@ -101,6 +101,11 @@
 #   - size "w,h": a coordinate can be "e"/"e-8" (the width or height of the cell, minus 8) or "50%" of it; without a
 #     size an element fills the cell. An <xmlinc> gets no size it does not have (a part has its own params for that); its
 #     width and height params are written like a size: "e" (the size of the cell), "e-8", "50%".
+#     A list (a "list" below, or a widget with an itemHeight) without a size fills the width of the cell, and its height
+#     rounded down to a whole number of rows (the itemHeight): no half row at the bottom. A list that is to have the whole
+#     height of the cell anyway is given the size "e,e"; a list that is to show a number of rows (7*$list_item_height) is given
+#     that size, or its cell that height. A list that is narrower than the cell has the size "e-175,fit": the width as given,
+#     the height fitted.
 #   - a table in a cell is placed the same way, and without width/height it gets the size of the cell.
 # Elements that are not drawn (global, param, convert, ...) are left as they are.
 #
@@ -129,7 +134,8 @@
 #       converter: "TemplatedMultiContent"     # the default; or COCTemplatedMultiContentEx, ...
 #       item:
 #         height: "$list_item_height"          # the height of a row (the itemHeight of the template), needed
-#         width: "$width"                      # the width of a row: by default the width of the list's size
+#         width: "$width"                      # the width of a row: by default the width of the list's size, or - a list in the cell
+#                                              # of a table, without a size - the width of the cell (and its height a whole number of rows)
 #         padding: "$list_indent,$list_indent" # around the table: "all", "left,right" or "left,right,top,bottom"
 #         fonts: ["md_body_medium"]            # by default the fonts that the fields name, in their order
 #         scrollbarMode: "showNever"           # selectionEnabled, scrollbarMode, orientation, itemWidth, border, vars:
@@ -391,6 +397,47 @@ def cellPosComponent(comp, origin, cell, size):
     return plus(origin, comp)
 
 
+# The width of a list without a size is not known when its rows are made (the table of a row needs it for its "*" columns): the
+# rows are made with this variable as the width, which the cell that places the list replaces by its own width (substituteListWidth).
+# A list that no cell places is left with it: the compiler reports it as a variable that is not defined.
+LIST_WIDTH = "$__list_width"
+
+
+def substituteListWidth(value, width):
+    """*value* (a parsed element) with LIST_WIDTH replaced by *width* everywhere in it."""
+    if isinstance(value, Commented):
+        return Commented(substituteListWidth(value.value, width), value.comment)
+    if isinstance(value, dict):
+        return {k: substituteListWidth(v, width) for k, v in value.items()}
+    if isinstance(value, list):
+        return [substituteListWidth(v, width) for v in value]
+    if isinstance(value, str) and LIST_WIDTH in value:
+        return value.replace(LIST_WIDTH, term(width))
+    return value
+
+
+def listItemHeight(tag, body):
+    """The height of a row of a list that a cell holds (a widget with an itemHeight of its own, or the Listbox that a "list"
+    made, the itemHeight of the cell of its template - of the default style if it has several), None for anything else and
+    for a list that lies down (orientation): its rows are as wide as they are high."""
+    if tag != "widget" or not isinstance(body, dict) or "orientation" in body:
+        return None
+    height = body.get("itemHeight")
+    if height is None and str(body.get("render", "")) == "Listbox":
+        for child in items(body.get("children")):
+            ctag, convert = unwrapItem(child)
+            if ctag != "convert" or not isinstance(convert, dict):
+                continue
+            cell = convert.get("cell")
+            if cell is None and isinstance(convert.get("cells"), dict):
+                cell = convert["cells"].get("default")
+            if isinstance(cell, dict):
+                height = cell.get("itemHeight")
+                break
+    height = str(height).strip() if height is not None else ""
+    return height if height and height != "0" and (height.isdigit() or "$" in height) else None
+
+
 def placeInCell(tag, body, x, y, w, h):
     """The element tag/body of a cell at x,y with the size w,h: its position (and size) in the coordinates of the table."""
     if tag in NOT_PLACED:
@@ -403,10 +450,21 @@ def placeInCell(tag, body, x, y, w, h):
         sw, sh = body["width"], body["height"]
     elif "size" in body:
         a, b = splitPair(body["size"])
-        sw, sh = cellSizeComponent(a, w), cellSizeComponent(b, h)
+        sw = cellSizeComponent(a, w)
+        if b == "fit":   # the height of a list: the cell's, rounded down to a whole number of rows (the width as it is given)
+            rows = listItemHeight(tag, body)
+            if rows is None:
+                raise TableError('"fit" is the height of a list (a "list" or a widget with an itemHeight)')
+            sh = fold(f"{term(h)}//{term(rows)}*{term(rows)}")
+        else:
+            sh = cellSizeComponent(b, h)
         body["size"] = f"{sw},{sh}"
     elif tag not in INCLUDE_TAGS:
         sw, sh = w, h
+        rows = listItemHeight(tag, body)
+        if rows is not None:   # a list: its rows are as wide as the cell, a whole number of them high
+            sh = fold(f"{term(h)}//{term(rows)}*{term(rows)}")
+            body = substituteListWidth(body, w)
         body["size"] = f"{sw},{sh}"
     else:
         # a part: its width/height params (if it has them) can be given like a size, "e" being the size of the cell
@@ -628,7 +686,7 @@ def buildList(spec):
         raise TableError("a list needs an item, or items (a mapping of styles to items)")
     spec = dict(spec)
     converter = spec.pop("converter", "TemplatedMultiContent")
-    listWidth = splitPair(spec["size"])[0] if "size" in spec else None
+    listWidth = splitPair(spec["size"])[0] if "size" in spec else LIST_WIDTH   # without a size: the width of the cell that places it
     # the template needs the list of its fonts (a field refers to one by its place in it): by default the ones its fields
     # name - yml2xml makes it from the fields itself only for fonts written as "Family;Size", not for the names of the skin
     if "item" in spec:
