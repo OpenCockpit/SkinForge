@@ -2,13 +2,13 @@
 # License: GNU General Public License v3.0
 
 
-# Expands ZAML's "for" loop construct and its tables (see TABLES below) into plain SkinForge YAML (.yml /
-# .ymlinc), the same dialect yml2xml.py consumes. This is a line-based
-# text expander, not a general-purpose YAML implementation, deliberately -
+# Expands the constructs of ZAML - the "for" loop, the tables and boxes, the lists and pagers (see below) - into the
+# plain elements zml2xml.py writes as XML. This is a line-based
+# text expander, not a general-purpose implementation, deliberately -
 # it only ever needs to find one specific block shape and copy/substitute
 # its lines, so it doesn't need (and shouldn't pull in) a real parser.
 # A table is found the same way, but has to know what its cells hold:
-# its block is read with yml2xml.py's own YamlParser and written back out.
+# its block is read with zmlparser.py's ZmlParser and written back out.
 #
 # Syntax:
 #   - for:
@@ -16,7 +16,7 @@
 #       range: [0, 5]
 #       body:
 #         - xmlinc:
-#             file: "screenpart_PrimeCell.ymlinc"
+#             file: "screenpart_PrimeCell"
 #             index: "$i"
 #             position: "$i*$screen_width/6,0"
 #
@@ -43,22 +43,8 @@
 #
 # A malformed "for" item (missing var/range/body) is left in the output
 # untouched rather than silently dropped, so a typo fails loudly further
-# down the pipeline (yml2xml/xmlinc won't recognize "for:") instead of
+# down the pipeline (zml2xml/xmlinc won't recognize "for:") instead of
 # quietly vanishing.
-#
-# An <xmlinc file="..."> reference is free to point at another .zmlinc
-# fragment (one that itself uses "for", say) exactly like it would point
-# at a .ymlinc one - rewriteIncludeRefs() below retargets any
-# file: "X.zmlinc" to file: "X.ymlinc" in the output, the same way
-# yml2xml.py's toXmlIncFile() retargets .ymlinc to .xmlinc one layer
-# down. This runs after "for" expansion, so it also catches references
-# that only exist inside an expanded loop body. It's a text rewrite, not
-# a recursive fetch: the referenced .zmlinc file still has to be expanded
-# in its own right (zml2ymldomain does this for every .zmlinc file it
-# finds, independent of who references it) - this just makes sure
-# whichever file references it points at the right compiled name once
-# that's done.
-
 #
 # TABLES
 #
@@ -117,10 +103,35 @@
 # your own in a template should too.
 #
 # The formulas are written out (e.g. "85+8+$width-85-60-2*8", which the compiler evaluates) and folded where they are plain
-# numbers, so the result is ordinary SkinForge YAML that knows nothing of tables. A table that can not be laid out (no
+# numbers, so the result is plain elements that know nothing of tables. A table that can not be laid out (no
 # columns, a "*" without a width, too many cells in a row) is reported and left in the output as it is, so it fails
 # further down instead of vanishing, like a malformed "for". Tables are expanded after the "for" loops, so a loop can make
 # the rows or the cells of a table, and a table can hold loops; comments inside a table are not kept.
+#
+# BOXES
+#
+# A vbox (hbox) is a stack: its items one below the other (side by side), without the rows and cells of a table.
+#
+#   - vbox:
+#       position: "0,0"
+#       width: "$width"
+#       height: "$height"
+#       padding: "8"               # "all", "left,right" or "left,right,top,bottom" (a table has it too)
+#       spacing: 2                 # between neighbouring items
+#       body:
+#         - widget: {name: "title", height: 45}          # every item says its height (hbox: width), like a row of a table
+#         - space: 12                                    # a gap of its own, instead of the spacing there
+#         - cell: {height: "*", children: [...]}         # several elements in one place
+#         - include: {file: "screenpart_Pager", height: 25, connection: "list"}
+#
+# An item fills the box in the other direction. An include is given the width and height of its place.
+#
+# PAGER
+#
+# A list with "pager: true" (a "list", or a widget with an itemHeight) is a whole number of rows high and has the page indicator
+# (screenpart_Pager) below it, in its cell or box or, outside of one, in its own size. "pager" can also be a mapping: align
+# ("center", the default: in the middle of what is left below the rows; "bottom"; "list": right under the last row), height (25),
+# gap (2: the least between rows and indicator), maxPages.
 #
 # LISTS
 #
@@ -139,7 +150,7 @@
 #         padding: "$list_indent,$list_indent" # around the table: "all", "left,right" or "left,right,top,bottom"
 #         fonts: ["md_body_medium"]            # by default the fonts that the fields name, in their order
 #         scrollbarMode: "showNever"           # selectionEnabled, scrollbarMode, orientation, itemWidth, border, vars:
-#                                              # the keys of the template (see yml2xml.py's fromDomainCell)
+#                                              # the keys of the template (see zml2xml.py's fromDomainCell)
 #         columns: [60, 310, "*", 32]          # the table of the row: columns, rows (by default one row, the whole
 #         spacing: "10"                        # height), spacing and body, as above; its cells hold the fields
 #         body:
@@ -155,7 +166,7 @@
 # "default" otherwise) has "items" instead of "item", a mapping of the style names to items like the one above, each with
 # its own height, table, selectionEnabled, scrollbarMode and itemWidth; "base: name" takes everything from an item above that
 # the item does not give itself (a style that differs only in selectionEnabled). The styles share one list of fonts: "fonts" of the
-# list, by default the ones their fields name. It becomes a convert with "cells" (see yml2xml.py's fromDomainCells):
+# list, by default the ones their fields name. It becomes a convert with "cells" (see zml2xml.py's fromDomainCells):
 #
 #   - list:
 #       source: "streams"
@@ -166,12 +177,8 @@
 #         notselected: {base: "default", selectionEnabled: false}
 
 
-import argparse
-import os
 import re
-import sys
-from FileUtils import readFile, writeFile
-from yml2xml import YamlParser, Commented, HexInt, INCLUDE_TAGS
+from zmlparser import ZmlParser, Commented, HexInt, INCLUDE_TAGS
 
 
 FOR_ITEM_RE = re.compile(r'^(?P<indent>[ \t]*)-\s+for:\s*$')
@@ -179,7 +186,6 @@ VAR_LINE_RE = re.compile(r'^[ \t]+var:\s*"?\$?(\w+)"?\s*$')
 RANGE_LINE_RE = re.compile(r'^[ \t]+range:\s*\[\s*(-?\d+)\s*,\s*(-?\d+)\s*\]\s*$')
 VALUES_LINE_RE = re.compile(r'^[ \t]+values:\s*\[(?P<items>.*)\]\s*$')
 BODY_LINE_RE = re.compile(r'^[ \t]+body:\s*$')
-FILE_REF_RE = re.compile(r'(file:\s*"[^"]*)\.zmlinc(")')
 
 
 def indentLen(line):
@@ -200,12 +206,14 @@ def parseValuesList(itemsText):
     return values
 
 
-def expandOnce(text):
+def expandOnce(text, origins):
     """One pass over the file: expands every "for" item found at any
     indentation level, leaving everything else untouched. Returns
-    (new_text, changed)."""
+    (new_text, changed). origins, the source line of each line of text,
+    becomes that of the new text."""
     lines = text.split("\n")
     out = []
+    made = []   # the origin of each line of out
     changed = False
     i = 0
     n = len(lines)
@@ -213,6 +221,7 @@ def expandOnce(text):
         m = FOR_ITEM_RE.match(lines[i])
         if not m:
             out.append(lines[i])
+            made.append(origins[i])
             i += 1
             continue
 
@@ -221,6 +230,7 @@ def expandOnce(text):
         var_range = None
         var_values = None
         body_lines = []
+        body_origins = []
         in_body = False
         j = i + 1
         while j < n:
@@ -228,6 +238,7 @@ def expandOnce(text):
             if raw.strip() == "":
                 if in_body:
                     body_lines.append(raw)
+                    body_origins.append(origins[j])
                 j += 1
                 continue
             if indentLen(raw) <= len(item_indent):
@@ -248,16 +259,20 @@ def expandOnce(text):
                 j += 1
                 continue
             body_lines.append(raw)
+            body_origins.append(origins[j])
             j += 1
 
         # blank lines after the last line of the body (before the next item, or the end of the file) are not part of
         # it: they follow the last iteration once, instead of being repeated after every one
         trailing_blank = []
+        trailing_origins = []
         while body_lines and body_lines[-1].strip() == "":
             trailing_blank.append(body_lines.pop())
+            trailing_origins.append(body_origins.pop())
 
         if var_name is None or not body_lines or (var_range is None and not var_values):
             out.append(lines[i])
+            made.append(origins[i])
             i += 1
             continue
 
@@ -273,20 +288,28 @@ def expandOnce(text):
             iter_values = [str(v) for v in range(start, end + 1)]
 
         for value in iter_values:
-            for bl in body_lines:
+            for bl, origin in zip(body_lines, body_origins):
+                made.append(origin)
                 if bl.strip() == "":
                     out.append("")
                     continue
                 dedented = bl[shift:] if 0 < shift <= len(bl) else bl
                 out.append(var_re.sub(lambda _m, v=value: v, dedented))
         out.extend(trailing_blank)
+        made.extend(trailing_origins)
 
         i = j
 
+    origins[:] = made
     return "\n".join(out), changed
 
 
-TABLE_ITEM_RE = re.compile(r'^(?P<indent>[ \t]*)-\s+table:\s*$')
+BOX_TAGS = {"vbox", "hbox"}
+LAYOUT_TAGS = {"table"} | BOX_TAGS
+LAYOUT_ITEM_RE = re.compile(r'^(?P<indent>[ \t]*)-\s+(?:table|vbox|hbox):\s*$')
+WIDGET_ITEM_RE = re.compile(r'^(?P<indent>[ \t]*)-\s+widget:')
+PAGER_KEY_RE = re.compile(r'(^|[\s{,])pager:', re.M)
+PAGER_PART = "screenpart_Pager"
 STAR_RE = re.compile(r'^\s*(\d*)\s*\*\s*$')
 NUMERIC_RE = re.compile(r'^[\d\s+\-*/().]+$')
 # the elements that are not drawn: a cell leaves them as they are; and the "raw" field of a TemplatedMultiContent cell, which
@@ -406,7 +429,7 @@ LIST_WIDTH = "$__list_width"
 def substituteListWidth(value, width):
     """*value* (a parsed element) with LIST_WIDTH replaced by *width* everywhere in it."""
     if isinstance(value, Commented):
-        return Commented(substituteListWidth(value.value, width), value.comment)
+        return Commented(substituteListWidth(value.value, width), value.comment, value.line)
     if isinstance(value, dict):
         return {k: substituteListWidth(v, width) for k, v in value.items()}
     if isinstance(value, list):
@@ -444,7 +467,7 @@ def placeInCell(tag, body, x, y, w, h):
         return body
     body = dict(body) if isinstance(body, dict) else {}
     sw = sh = None
-    if tag == "table":
+    if tag in LAYOUT_TAGS:
         body.setdefault("width", w)
         body.setdefault("height", h)
         sw, sh = body["width"], body["height"]
@@ -523,10 +546,16 @@ def layoutTable(table):
         raise TableError("rows: [height, ...] is missing")
     gx, gy = splitPair(table.get("spacing", 0))
     tx, ty = splitPair(table.get("position", "0,0"))
+    width, height = table.get("width"), table.get("height")
+    if "padding" in table:
+        left, right, top, bottom = padding4(table["padding"])
+        tx, ty = plus(tx, left), plus(ty, top)
+        width = plus(width, f"-{term(left)}", f"-{term(right)}") if width is not None else None
+        height = plus(height, f"-{term(top)}", f"-{term(bottom)}") if height is not None else None
     body = items(table.get("body"))
     rowSpecs = list(rows) + [rows[-1]] * max(0, len(body) - len(rows))
-    widths = trackSizes(columns, table.get("width"), gx, "columns")
-    heights = trackSizes(rowSpecs, table.get("height"), gy, "rows")
+    widths = trackSizes(columns, width, gx, "columns")
+    heights = trackSizes(rowSpecs, height, gy, "rows")
     xs, ys = offsets(widths, gx), offsets(heights, gy)
     held = set()   # (row, column) of the slots that a cell of a row above holds with its rowspan
     result = []
@@ -557,7 +586,10 @@ def layoutTable(table):
             for child in items(cell.get("children")):
                 ctag, cbody = unwrapItem(child)
                 comment = child.comment if isinstance(child, Commented) else None
-                result.append(Commented({ctag: placeInCell(ctag, cbody, x, y, w, h)}, comment))
+                parts = splitPager(ctag, cbody, w, h) if ctag == "widget" and isinstance(cbody, dict) and "pager" in cbody else [(ctag, cbody)]
+                for ptag, pbody in parts:
+                    result.append(Commented({ptag: placeInCell(ptag, pbody, x, y, w, h)}, comment, getattr(child, "line", None)))
+                    comment = None
             c += colspan
     if tableHook is not None:
         result.extend(tableHook(table, {
@@ -567,7 +599,114 @@ def layoutTable(table):
     return result
 
 
-def yamlScalar(value):
+def boxTable(tag, box):
+    """The table that a vbox (hbox) is: one column (row) whose rows (columns) are its items, the spacing and the spaces
+    empty rows (columns) between them."""
+    if not isinstance(box, dict):
+        raise TableError(f"a {tag} needs a body")
+    unknown = set(box) - {"position", "width", "height", "padding", "spacing", "body", "__line"}
+    if unknown:
+        raise TableError(f"a {tag} has no {', '.join(sorted(unknown))}")
+    main, cross = ("height", "width") if tag == "vbox" else ("width", "height")
+    spacing = str(box.get("spacing", 0)).strip()
+    sizes, cells = [], []
+    previous = False   # the item before is an element, not a space: the spacing goes between it and the next one
+    for item in items(box.get("body")):
+        itag, body = unwrapItem(item)
+        comment = item.comment if isinstance(item, Commented) else None
+        if itag == "space":
+            sizes.append(body)
+            cells.append(Commented({"cell": {}}, comment))
+            previous = False
+            continue
+        if previous and spacing != "0":
+            sizes.append(spacing)
+            cells.append(Commented({"cell": {}}))
+        previous = True
+        if not isinstance(body, dict):
+            raise TableError(f"{tag}: {itag} is not a mapping")
+        body = dict(body)
+        if main not in body:
+            raise TableError(f'{tag}: every item needs its {main} (a number, a formula or "*"), {itag} has none')
+        sizes.append(body.pop(main))
+        if itag == "cell":
+            cells.append(Commented({"cell": body}, comment))
+            continue
+        if itag in INCLUDE_TAGS:   # a part is given the size of its place
+            body[main] = "e"
+            body.setdefault(cross, "e")
+        elif itag not in LAYOUT_TAGS and cross in body:   # an element narrower than the box
+            size = [body.pop(cross), "fit" if listItemHeight(itag, body) is not None else "e"]
+            body["size"] = ",".join(str(v) for v in (size if tag == "vbox" else reversed(size)))
+        cells.append(Commented({"cell": {"children": [Commented({itag: body}, comment, getattr(item, "line", None))]}}))
+    if tag == "vbox":
+        table = {"columns": ["*"], "rows": sizes, "body": [Commented({"row": [cell]}, cell.comment) for cell in cells]}
+    else:
+        table = {"columns": sizes, "rows": ["*"], "body": [Commented({"row": cells})]}
+    table.update({key: box[key] for key in ("position", "width", "height", "padding", "__line") if key in box})
+    return table
+
+
+def layout(tag, value):
+    """The elements of a table or a box, placed."""
+    return layoutTable(value if tag == "table" else boxTable(tag, value))
+
+
+def splitPager(tag, body, w, h):
+    """A list with "pager": [(tag, body) of the list, a whole number of rows high, and of the include of the page indicator],
+    both in the coordinates of the space the list is in: the cell of a table or box of the size w x h, or, with w None,
+    the list's own size."""
+    body = dict(body)
+    options = body.pop("pager")
+    if options is False:
+        return [(tag, body)]
+    options = {} if options is True else options
+    if not isinstance(options, dict) or set(options) - {"align", "height", "gap", "maxPages"}:
+        raise TableError("pager: true, or a mapping of align, height, gap, maxPages")
+    rows = listItemHeight(tag, body)
+    if rows is None:
+        raise TableError("a pager needs a list with a known row height (the height of its item, or an itemHeight)")
+    connection = body.get("name") or body.get("source")
+    if not connection:
+        raise TableError("a pager needs a list with a name or a source")
+    sw, sh = splitPair(body["size"]) if "size" in body else ("e", "e")
+    x, y = splitPair(body.get("position", "0,0"))
+    if any(re.match(r"(center|[ec](?![\w(])|.*%)", str(v)) for v in (x, y)):
+        raise TableError("a list with a pager is placed by numbers, not by center, e, c or %")
+    if w is None:
+        if "size" not in body or any(re.match(r"(fit$|e(?![\w(])|.*%)", v) for v in (sw, sh)):
+            raise TableError("a pager needs a cell or box that places the list, or a size of the list")
+    else:
+        sw = cellSizeComponent(sw, w)
+        sh = h if sh == "fit" else cellSizeComponent(sh, h)
+    height, gap = str(options.get("height", 25)), str(options.get("gap", 2))
+    listHeight = fold(f"({term(sh)}-{term(height)}-{term(gap)})//{term(rows)}*{term(rows)}")
+    align = str(options.get("align", "center"))
+    if align == "center":
+        offset = plus(listHeight, f"({term(sh)}-{term(listHeight)}-{term(height)})//2")
+    elif align == "bottom":
+        offset = plus(sh, f"-{term(height)}")
+    elif align == "list":
+        offset = plus(listHeight, gap)
+    else:
+        raise TableError(f'pager: align is "center", "bottom" or "list", not {align}')
+    body = substituteListWidth(body, sw)
+    body["position"] = f"{x},{y}"
+    body["size"] = f"{sw},{listHeight}"
+    include = {"file": PAGER_PART, "position": f"{x},{plus(y, offset)}", "width": sw, "height": height, "connection": connection}
+    if "maxPages" in options:
+        include["pager_max_pages"] = str(options["maxPages"])
+    return [(tag, body), ("include", include)]
+
+
+def placePager(tag, value):
+    """A widget with a pager that no table or box places: the list and its page indicator (None: this widget has none)."""
+    if not isinstance(value, dict) or "pager" not in value:
+        return None
+    return [Commented({ptag: pbody}) for ptag, pbody in splitPager(tag, value, None, None)]
+
+
+def zmlScalar(value):
     if isinstance(value, bool):
         return "true" if value else "false"
     if value is None:
@@ -577,31 +716,48 @@ def yamlScalar(value):
     if isinstance(value, (int, float)):
         return str(value)
     if isinstance(value, list):
-        return "[" + ", ".join(yamlScalar(v.value if isinstance(v, Commented) else v) for v in value) + "]"
+        return "[" + ", ".join(zmlScalar(v.value if isinstance(v, Commented) else v) for v in value) + "]"
     if isinstance(value, dict):
-        return "{" + ", ".join(f"{k}: {yamlScalar(v)}" for k, v in value.items()) + "}"
+        return "{" + ", ".join(f"{k}: {zmlScalar(v)}" for k, v in value.items()) + "}"
     text = str(value).replace("\\", "\\\\").replace('"', '\\"').replace("\t", "\\t").replace("\r", "\\r")
     return f'"{text}"'
 
 
-def emitMapping(mapping, indent, out):
+def sourceLines(value, origins, start):
+    """Gives every item of a parsed block (value, whose first line is line *start* of the text, counted from 0) the line
+    of the source it comes from instead of its line in the block."""
+    if isinstance(value, Commented):
+        if value.line is not None:
+            value.line = origins[start + value.line - 1]
+        sourceLines(value.value, origins, start)
+    elif isinstance(value, dict):
+        for v in value.values():
+            sourceLines(v, origins, start)
+    elif isinstance(value, list):
+        for v in value:
+            sourceLines(v, origins, start)
+
+
+def emitMapping(mapping, indent, out, where=None):
     for key, value in mapping.items():
         if isinstance(value, list) and any(isinstance(v, Commented) for v in value):
             out.append(f"{indent}{key}:")
-            emitSequence(value, indent + "  ", out)
+            emitSequence(value, indent + "  ", out, where)
         elif isinstance(value, dict) and value:
             out.append(f"{indent}{key}:")
-            emitMapping(value, indent + "  ", out)
+            emitMapping(value, indent + "  ", out, where)
         elif isinstance(value, str) and "\n" in value:
             out.append(f"{indent}{key}: |")
             out.extend(f"{indent}  {line}" if line else "" for line in value.split("\n"))
         else:
-            out.append(f"{indent}{key}: {yamlScalar(value)}")
+            out.append(f"{indent}{key}: {zmlScalar(value)}")
 
 
-def emitSequence(sequence, indent, out):
-    """A block sequence: an element is "- tag:" with its attributes 4 deeper, like every .yml file of the skins."""
+def emitSequence(sequence, indent, out, where=None):
+    """A block sequence: an element is "- tag:" with its attributes 4 deeper, like the skins write them. where, if given,
+    gets for each line of out the source line of the innermost item it belongs to (None: of no item with a line)."""
     for item in sequence:
+        first = len(out)
         value = item.value if isinstance(item, Commented) else item
         if isinstance(item, Commented) and item.comment:
             out.append(f"{indent}# {item.comment}")
@@ -609,19 +765,24 @@ def emitSequence(sequence, indent, out):
             tag, body = next(iter(value.items()))
             if body:
                 out.append(f"{indent}- {tag}:")
-                emitMapping(body, indent + "    ", out)
+                emitMapping(body, indent + "    ", out, where)
             else:
                 out.append(f"{indent}- {tag}: {{}}")
         elif isinstance(value, dict) and value:
-            lines = []
-            emitMapping(value, indent + "  ", lines)
-            lines[0] = f"{indent}- " + lines[0][len(indent) + 2:]
-            out.extend(lines)
+            start = len(out)   # after the comment of the item
+            emitMapping(value, indent + "  ", out, where)
+            out[start] = f"{indent}- " + out[start][len(indent) + 2:]
         else:
-            out.append(f"{indent}- {yamlScalar(value)}")
+            out.append(f"{indent}- {zmlScalar(value)}")
+        if where is not None:
+            where.extend([None] * (len(out) - len(where)))
+            line = getattr(item, "line", None)
+            for k in range(first, len(out)):
+                if where[k] is None:
+                    where[k] = line
 
 
-# the keys of a list's item that are the keys of the TemplatedMultiContent cell (see yml2xml.py's fromDomainCell), not of the table
+# the keys of a list's item that are the keys of the TemplatedMultiContent cell (see zml2xml.py's fromDomainCell), not of the table
 CELL_KEYS = ("fonts", "selectionEnabled", "scrollbarMode", "orientation", "itemWidth", "border", "vars")
 LIST_ITEM_RE = re.compile(r'^(?P<indent>[ \t]*)-\s+list:\s*$')
 
@@ -646,8 +807,8 @@ def collectFonts(table, fonts):
             _tag, cell = unwrapItem(cellItem)
             for child in items(cell.get("children") if isinstance(cell, dict) else None):
                 tag, body = unwrapItem(child)
-                if tag == "table":
-                    collectFonts(body, fonts)
+                if tag in LAYOUT_TAGS:
+                    collectFonts(body if tag == "table" else boxTable(tag, body), fonts)
                 elif isinstance(body, dict) and "font" in body and body["font"] not in fonts:
                     fonts.append(body["font"])
     return fonts
@@ -688,7 +849,7 @@ def buildList(spec):
     converter = spec.pop("converter", "TemplatedMultiContent")
     listWidth = splitPair(spec["size"])[0] if "size" in spec else LIST_WIDTH   # without a size: the width of the cell that places it
     # the template needs the list of its fonts (a field refers to one by its place in it): by default the ones its fields
-    # name - yml2xml makes it from the fields itself only for fonts written as "Family;Size", not for the names of the skin
+    # name - zml2xml makes it from the fields itself only for fonts written as "Family;Size", not for the names of the skin
     if "item" in spec:
         listFonts = plainList(spec.pop("fonts", None))   # the fonts can be given to the list, as with items, or to the item
         cell, fonts = buildCell(spec.pop("item"), listWidth, "")
@@ -727,18 +888,21 @@ def buildList(spec):
     return [Commented({"widget": widget})]
 
 
-def expandBlocks(text, itemRe, build, what, reported=None):
+def expandBlocks(text, origins, itemRe, build, what, reported=None, needs=None):
     """One pass over the file: every item that itemRe finds ("- table:", "- list:") is replaced by what build() makes of it.
     Returns (new_text, changed). reported: the items already reported as wrong in an earlier pass (they are left as they
-    are, and seen again)."""
+    are, and seen again). build(tag, value) returns the items to put in its place, or None to leave it as it is. needs: only
+    the items whose text it matches are read. origins, the source line of each line of text, becomes that of the new text."""
     lines = text.split("\n")
     out = []
+    new_origins = []
     changed = False
     i, n = 0, len(lines)
     while i < n:
         m = itemRe.match(lines[i])
         if not m:
             out.append(lines[i])
+            new_origins.append(origins[i])
             i += 1
             continue
         indent = m.group("indent")
@@ -748,83 +912,71 @@ def expandBlocks(text, itemRe, build, what, reported=None):
         while j > i + 1 and lines[j - 1].strip() == "":   # the blank lines after the item are not part of it
             j -= 1
         block = [line[len(indent):] if line.startswith(indent) else line.lstrip(" \t") for line in lines[i:j]]
+        if needs is not None and not needs.search("\n".join(block)):
+            out.append(lines[i])
+            new_origins.append(origins[i])
+            i += 1
+            continue
         try:
-            parsed = YamlParser("\n".join(block)).parseDocument()
-            _tag, value = unwrapItem(parsed[0])
-            made = build(value)
+            parsed = ZmlParser("\n".join(block)).parseDocument()
+            sourceLines(parsed, origins, i)
+            tag, value = unwrapItem(parsed[0])
+            made = build(tag, value)
         except (ValueError, IndexError, TypeError) as err:   # (a TableError is a ValueError)
             key = "\n".join(block)
             if reported is None or key not in reported:
-                print(f"ERROR: {what} at line {i + 1}: {err} - left as it is")
+                print(f"ERROR: {what} at line {origins[i]}: {err} - left as it is")
                 if reported is not None:
                     reported.add(key)
             out.extend(lines[i:j])
+            new_origins.extend(origins[i:j])
             i = j
             continue
-        emitSequence(made, indent, out)
+        if made is None:   # nothing to do here: go on with the lines inside
+            out.append(lines[i])
+            new_origins.append(origins[i])
+            i += 1
+            continue
+        first, where = len(out), []
+        emitted = []
+        emitSequence(made, indent, emitted, where)
+        out.extend(emitted)
+        # a line of no item with a line of its own is one of the construct itself
+        new_origins.extend(where[k - first] if where[k - first] is not None else origins[i] for k in range(first, len(out)))
         changed = True
         i = j
+    origins[:] = new_origins
     return "\n".join(out), changed
 
 
-def expandTables(text, reported=None):
-    """One pass: every "table" item is replaced by the elements of its cells."""
-    return expandBlocks(text, TABLE_ITEM_RE, layoutTable, "table", reported)
+def expandTables(text, origins, reported=None):
+    """One pass: every "table", "vbox" and "hbox" item is replaced by the elements of its cells."""
+    return expandBlocks(text, origins, LAYOUT_ITEM_RE, layout, "table or box", reported)
 
 
-def expandLists(text, reported=None):
+def expandPagers(text, origins, reported=None):
+    """One pass: every widget that still has a "pager" (no table or box places it) is replaced by the list and its page indicator."""
+    return expandBlocks(text, origins, WIDGET_ITEM_RE, placePager, "pager", reported, needs=PAGER_KEY_RE)
+
+
+def expandLists(text, origins, reported=None):
     """One pass: every "list" item is replaced by its Listbox widget (with a table in its template, expanded afterwards)."""
-    return expandBlocks(text, LIST_ITEM_RE, buildList, "list", reported)
+    return expandBlocks(text, origins, LIST_ITEM_RE, lambda _tag, value: buildList(value), "list", reported)
 
 
-def rewriteIncludeRefs(text):
-    """Mirrors yml2xml.py's toXmlIncFile(): an <xmlinc file="..."> value
-    written against a .zmlinc fragment has to point at the compiled
-    .ymlinc sibling instead, since only that sibling exists on disk by
-    the time yml2xml/xmlinc run - they have no idea what a .zmlinc file
-    is. A file: "X.ymlinc" reference is left alone (already correct)."""
-    return FILE_REF_RE.sub(r'\1.ymlinc\2', text)
-
-
-def zml2yml(text):
+def expand(text, origins=None):
+    """The ZAML source text with its loops, lists, tables, boxes and pagers expanded. origins: a list that is filled with the
+    source line (counted from 1) of each line of the result - where an element of it was written, for --marks."""
+    origins = [] if origins is None else origins
+    origins[:] = range(1, len(text.split("\n")) + 1)
     changed = True
     reported = set()
     while changed:
-        text, changed = expandOnce(text)
+        text, changed = expandOnce(text, origins)
         if not changed:   # the loops first: they may make the rows or cells of a table, and a table may hold loops
-            text, changed = expandLists(text, reported)
+            text, changed = expandLists(text, origins, reported)
         if not changed:   # then the lists, which make tables
-            text, changed = expandTables(text, reported)
-    return rewriteIncludeRefs(text)
-
-
-def deriveOutFile(srcinfile):
-    if srcinfile.endswith(".zmlinc"):
-        return srcinfile[: -len(".zmlinc")] + ".ymlinc"
-    if srcinfile.endswith(".zml"):
-        return srcinfile[: -len(".zml")] + ".yml"
-    raise ValueError(f"cannot derive output filename from: {srcinfile}")
-
-
-def parseArgs(argv):
-    parser = argparse.ArgumentParser(prog="zml2yml.py")
-    parser.add_argument("-i", dest="srcinfile", required=True, help="source .zml/.zmlinc file")
-    parser.add_argument("-o", dest="srcoutfile", default=None,
-                        help="destination .yml/.ymlinc file (default: input filename with opposite extension)")
-    return parser.parse_args(argv)
-
-
-def main(argv):
-    args = parseArgs(argv)
-    srcoutfile = args.srcoutfile or deriveOutFile(args.srcinfile)
-
-    if not os.path.isfile(args.srcinfile):
-        print(f"ERROR: source file not found: {args.srcinfile}")
-        sys.exit(1)
-
-    output = zml2yml(readFile(args.srcinfile))
-    writeFile(srcoutfile, output)
-
-
-if __name__ == "__main__":
-    main(sys.argv[1:])
+            text, changed = expandTables(text, origins, reported)
+        if not changed:   # then the pagers of the lists that nothing placed
+            text, changed = expandPagers(text, origins, reported)
+    return text

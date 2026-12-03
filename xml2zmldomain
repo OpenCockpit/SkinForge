@@ -13,11 +13,11 @@ base="${3:-$GIT_DEV}"
 git="$base/$domain"
 echo git: $git
 
-# Only the full documents (skin.yml -> skin.xml). The .ymlinc includes are not converted into the
-# source tree any more: xmlinc.py generates the .xmlinc it needs on demand, into a temp dir.
-for file in $git/src/skin/*.yml $git/src/skin/$skin/*.yml; do
+for file in $git/src/skin/*.*xml* $git/src/skin/$skin/*.*xml*; do
+	# only .xml and .xmlinc: the glob also matches backups such as skin.xml.org
+	case "$file" in *.xml|*.xmlinc) ;; *) continue ;; esac
 	if [ -f "$file" ]; then
 		echo "Processing $file..."
-		python "$(dirname "$0")"/src/yml2xml.py -i "$file"
+		python "$(dirname "$0")"/src/xml2zml.py -i "$file"
 	fi
 done

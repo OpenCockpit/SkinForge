@@ -1,0 +1,18 @@
+#!/bin/bash
+# xml2zml [source .xml/.xmlinc file] [destination .zml/.zmlinc file]
+# Turns XML skin files into ZAML, to bring an existing XML skin into ZAML. Without a source: every .xml/.xmlinc of the
+# current directory.
+src=$1
+dst=$2
+
+if [ -z "$1" ]; then
+	for src in *.xml*; do
+		# only .xml and .xmlinc: the glob also matches backups such as skin.xml.org
+		case "$src" in *.xml|*.xmlinc) ;; *) continue ;; esac
+		python "$(dirname "$0")"/src/xml2zml.py -i "$src"
+	done
+elif [ -z "$2" ]; then
+	python "$(dirname "$0")"/src/xml2zml.py -i "$src"
+else
+	python "$(dirname "$0")"/src/xml2zml.py -i "$src" -o "$dst"
+fi

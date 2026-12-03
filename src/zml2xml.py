@@ -2,16 +2,10 @@
 # License: GNU General Public License v3.0
 
 
-# Converts the YAML skin dialect (skin.yml / *.ymlinc, see TVMagazineCockpit's
-# skin/default for real examples) back into the plain XML xmlinc/enigma2
-# understand. This is a hand-rolled parser for the specific subset of YAML
-# that dialect actually uses - block mappings/sequences, flow lists ([a, b]),
-# quoted/bare scalars, "|" block scalars, and standalone "#" comments - not a
-# general-purpose YAML implementation, on purpose: it mirrors xmlinc.py's own
-# hand-rolled XML handling rather than adding a third-party dependency that
-# may not exist in the box's python (see SkinForge/README.md).
+# Converts ZAML (skin.zml / *.zmlinc) to the XML of the compiler (skin.xml / *.xmlinc): the loops, tables, boxes, lists and
+# pagers are expanded (zmlexpand.py), the result is parsed (zmlparser.py) and written as XML. xmlinc.py compiles that.
 #
-# Mapping (the inverse of what produced the .yml files):
+# Mapping:
 #   - a mapping {tag: {attr: "val", ..., children: [...]}} becomes
 #     <tag attr="val" ...>...children...</tag> (self-closed if no children
 #     and no text).
@@ -20,7 +14,7 @@
 #     before that item.
 #   - SPECIAL CASE: a "convert" node holding a "cell" key (rather than plain
 #     text/children) is a TemplatedMultiContent(Ex) template in the domain-
-#     level schema documented in SkinForge/README.md and xml2yml.py's module
+#     level schema documented in SkinForge/README.md and xml2zml.py's module
 #     docstring - fromDomainCell() expands its text/icon/progress/raw fields
 #     back into the {template, fonts, itemHeight, ...} shape described next,
 #     which renderConvertTemplate()/pyCall() below turn into the actual
@@ -38,15 +32,11 @@
 #     is just an ordinary text-content element and goes through the normal
 #     path.
 #
-# Scalar typing: a quoted YAML string ("...") and a plain/bare one both parse
-# to a Python str - YAML discards the distinction, so it can't be used to
-# decide code-vs-data. Instead, a few kwarg keys are hard-coded as "always
-# raw source, never string-quoted" because they are the only ones that hold
-# Python expressions rather than data in this domain: "call" (a callable
-# name), "flags" (RT_*/BT_* constants, possibly OR'd), and "direction" (the
-# GRADIENT_VERTICAL/GRADIENT_HORIZONTAL constants taken by the two
-# LinearGradient entry types). Every other string value - including plain
-# attributes and "text" - renders as a literal.
+# Scalar typing: a quoted string ("...") and a bare one both parse to a Python str, so that can't decide code vs data.
+# A few kwarg keys are hard-coded as "always raw source, never string-quoted" because they are the only ones that hold
+# Python expressions rather than data: "call" (a callable name), "flags" (RT_*/BT_* constants, possibly OR'd) and
+# "direction" (the GRADIENT_VERTICAL/GRADIENT_HORIZONTAL constants of the two LinearGradient entry types). Every other string
+# value - including plain attributes and "text" - renders as a literal.
 #
 # Every factory in Components/MultiContent.py is supported the same generic
 # way - {call: Name, args: [...]} / {call: Name, kwargs: {...}} renders to
@@ -65,6 +55,8 @@ import os
 import re
 import sys
 from FileUtils import readFile, writeFile
+from zmlexpand import expand, sourceLines
+from zmlparser import ZmlParser, Commented, HexInt, splitFlowItems, INCLUDE_TAGS  # noqa: F401  # pylint: disable=unused-import
 
 
 TEMPLATE_KEYS = (
@@ -92,41 +84,11 @@ COORD_ATTRS = {"position", "size", "offset", "bodyPosition"}
 # arithmetic is no formula of the compiler
 PYTHON_ATTRS = {"template"}
 
-YAML_ESCAPES = {"\\": "\\", '"': '"', "n": "\n", "t": "\t", "r": "\r"}
-
-
-def unescapeYamlString(text):
-    """Inverse of xml2yml.py's yamlScalar(): turns \\\\, \\", \\n, \\t, \\r
-    back into their literal characters. Without this, a quoted scalar that
-    came from multi-line source text (e.g. a <convert> body xml2yml.py
-    couldn't match to the domain schema) round-trips as a single escaped
-    line but gets read back with the backslash sequences still literal,
-    corrupting the reconstructed Python/XML content."""
-    result = []
-    i, n = 0, len(text)
-    while i < n:
-        ch = text[i]
-        if ch == "\\" and i + 1 < n and text[i + 1] in YAML_ESCAPES:
-            result.append(YAML_ESCAPES[text[i + 1]])
-            i += 2
-            continue
-        result.append(ch)
-        i += 1
-    return "".join(result)
-
-
-class HexInt(int):
-    """An int parsed from a bare "0x..." YAML scalar - carries that forward
-    so pyVal() renders it back as hex source, the inverse of xml2yml.py's
-    HexInt (see that file for why: preserve whichever base the original
-    Python literal actually used, not a key-name guess)."""
-
-
 # The elements of a skin that have a text of their own: the Python of an <applet>, the argument of a <convert>. The
 # "text" key of any other element is its text attribute.
 TEXT_BODY_TAGS = {"applet", "convert"}
 
-# --marks: every element gets an _src="file:line" attribute that points back to the line of the YAML source it came
+# --marks: every element gets an _src="file:line" attribute that points back to the line of the ZAML source it came
 # from (xml2svg prints it on the box it draws, so a box can be found in the source). Not for the tags that are for the
 # compiler only or have a text body of their own: they are not drawn, and an _src would be taken for a variable on an
 # <xmlinc>.
@@ -134,218 +96,7 @@ MARK_ATTR = "_src"
 # The <screen> root of a file that is a part (screenpart_ and the like, not screen_*, which is a screen of its own, see xmlinc's
 # warnDiscardedScreenAttrs) is dropped where the file is included: it is not drawn and has no attributes that count except name,
 # frame, size and resolution, so it gets no mark (an _src there would be reported as a root attribute without effect).
-# The include of ZAML is "include"; the compiler knows it as <xmlinc>, the name it has always had in the XML (and that a source
-# still may use).
-INCLUDE_TAGS = {"include", "xmlinc"}
-
 NO_MARK_TAGS = {"xmlinc", "global", "local", "param", "default", "defaults", "screenfamily", "layout", "applet", "convert"}
-
-
-class Commented:
-    """Wraps a parsed sequence item together with a standalone comment line
-    that preceded it in the source, if any, and the (1-based) line the item
-    starts on."""
-
-    def __init__(self, value, comment=None, line=None):
-        self.value = value
-        self.comment = comment
-        self.line = line
-
-
-# ---------------------------------------------------------------------------
-# Parsing
-# ---------------------------------------------------------------------------
-
-class YamlParser():
-    def __init__(self, text):
-        # entry = (indent, content, is_comment, rest, tabbed): indent counts the leading SPACES only; rest is the line
-        # from there on, exactly as written (a tab and a "#" stay), which is what a "|" block scalar needs - the
-        # Python of an <applet> indents with tabs and has comment lines of its own; tabbed says that tabs are part
-        # of the leading whitespace, which is only legal inside such a block scalar (see parseDocument)
-        # and line is the 1-based line number in the source, which the --marks output points back to
-        self.entries = []
-        blank = []   # the whitespace-only lines since the last entry: only a block scalar keeps them
-        for lineno, raw in enumerate(text.split("\n"), 1):
-            raw = raw.rstrip("\r")
-            stripped = raw.rstrip()
-            if not stripped.strip():
-                blank.append(raw)
-                continue
-            tabbed = "\t" in stripped[:len(stripped) - len(stripped.lstrip(" \t"))]
-            indent = len(stripped) - len(stripped.lstrip(" "))
-            content = stripped.strip()
-            is_comment = content.startswith("#")
-            self.entries.append((indent, content[1:].strip() if is_comment else content, is_comment, raw[indent:], tabbed, blank, lineno))
-            blank = []
-        self.pos = 0
-        self.root_line = None
-        self.scalar_entries = set()   # the entries that are the content of a block scalar
-
-    def peek(self):
-        return self.entries[self.pos] if self.pos < len(self.entries) else None
-
-    def parseDocument(self):
-        self.root_line = next((e[6] for e in self.entries if not e[2]), None)   # where the root element starts
-        document = self.parseBlock(0)
-        for i, entry in enumerate(self.entries):
-            if entry[4] and i not in self.scalar_entries:
-                print("ERROR: tab used for indentation - YAML indentation must be spaces")
-        return document
-
-    def parseBlock(self, indent):
-        i = self.pos
-        while i < len(self.entries) and self.entries[i][2]:  # skip leading comments
-            i += 1
-        first = self.entries[i] if i < len(self.entries) else None
-        if first is None or first[0] < indent:
-            return None
-        if first[1].startswith("- "):
-            return self.parseSequence(indent)
-        return self.parseMapping(indent)
-
-    def parseSequence(self, indent):
-        result = []
-        pending_comment = None
-        while True:
-            e = self.peek()
-            if e is None or e[0] != indent:
-                break
-            _, content, is_comment = e[:3]
-            if is_comment:
-                pending_comment = content
-                self.pos += 1
-                continue
-            if not content.startswith("- "):
-                break
-            self.pos += 1
-            value = self.parseSequenceItem(content[2:], indent + 2)
-            result.append(Commented(value, pending_comment, e[6]))
-            pending_comment = None
-        return result
-
-    def parseSequenceItem(self, first_line, item_indent):
-        if not first_line:
-            return self.parseBlock(item_indent)
-        # A quoted string or flow list/dict is always a self-contained
-        # scalar, even if its own content happens to contain a literal ":"
-        # (e.g. a "var:" binding string like "ih := 70") - only bare,
-        # unquoted "key: value" text is actually this item's own inline
-        # mapping shorthand.
-        if first_line.startswith(('"', "[", "{")) or ":" not in first_line:
-            return self.parseScalar(first_line)
-        node = {}
-        self.parseInlineKey(node, first_line, item_indent)
-        while True:
-            e = self.peek()
-            if e is None or e[0] != item_indent or e[1].startswith("- "):
-                break
-            if e[2]:
-                self.pos += 1  # skip stray comments between an item's own keys
-                continue
-            self.pos += 1
-            self.parseInlineKey(node, e[1], item_indent)
-        return node
-
-    def parseMapping(self, indent):
-        node = {}
-        while True:
-            e = self.peek()
-            if e is None or e[0] != indent:
-                break
-            _, content, is_comment = e[:3]
-            if is_comment:
-                self.pos += 1  # standalone comments before/between keys aren't tracked
-                continue
-            if content.startswith("- "):
-                break
-            self.pos += 1
-            self.parseInlineKey(node, content, indent)
-        return node
-
-    def parseInlineKey(self, node, line, indent):
-        key, _, rest = line.partition(":")
-        key = key.strip()
-        rest = rest.strip()
-        if rest == "|":
-            node[key] = self.parseBlockScalar(indent + 2)
-        elif rest == "":
-            node[key] = self.parseBlock(indent + 2)
-        else:
-            node[key] = self.parseScalar(rest)
-
-    def parseBlockScalar(self, indent):
-        # e[1] is that line's content with ALL its own leading whitespace
-        # already stripped (same tokenization every other line gets) - e[0]
-        # is the leading-space count that got stripped, so re-adding
-        # e[0]-indent spaces recovers exactly how much further than the
-        # block's own baseline that line was indented, not just the bare
-        # dedented text every other parseX() here works with.
-        lines = []
-        while True:
-            e = self.peek()
-            if e is None or e[0] < indent:
-                break
-            self.scalar_entries.add(self.pos)
-            self.pos += 1
-            lines.extend(line[indent:] for line in e[5])   # whitespace-only lines inside the block (not the trailing ones)
-            lines.append(" " * (e[0] - indent) + e[3])
-        return "\n".join(lines)
-
-    def parseScalar(self, text):
-        if text.startswith('"') and text.endswith('"'):
-            return unescapeYamlString(text[1:-1])
-        if text.startswith("[") and text.endswith("]"):
-            return [self.parseScalar(item) for item in splitFlowItems(text[1:-1])]
-        if text.startswith("{") and text.endswith("}"):
-            result = {}
-            for item in splitFlowItems(text[1:-1]):
-                k, _, v = item.partition(":")
-                result[k.strip()] = self.parseScalar(v.strip())
-            return result
-        low = text.lower()
-        if low == "true":
-            return True
-        if low == "false":
-            return False
-        if low in {"null", "~"}:
-            return None
-        try:
-            return HexInt(text, 16) if low.startswith("0x") else int(text)
-        except ValueError:
-            pass
-        try:
-            return float(text)
-        except ValueError:
-            pass
-        return text  # bare scalar - stays a plain str, see module docstring
-
-
-def splitFlowItems(inner):
-    inner = inner.strip()
-    if not inner:
-        return []
-    items = []
-    depth = 0
-    in_quote = False
-    current = ""
-    for ch in inner:
-        if ch == '"':
-            in_quote = not in_quote
-            current += ch
-        elif ch in "[{" and not in_quote:
-            depth += 1
-            current += ch
-        elif ch in "]}" and not in_quote:
-            depth -= 1
-            current += ch
-        elif ch == "," and depth == 0 and not in_quote:
-            items.append(current.strip())
-            current = ""
-        else:
-            current += ch
-    if current.strip():
-        items.append(current.strip())
-    return items
 
 
 # ---------------------------------------------------------------------------
@@ -390,7 +141,7 @@ def isFormulaSegment(seg, attr):
 
 
 def wrapEval(value, attr=None):
-    """Inverse of xml2yml.py's stripEval(): re-wrap a formula segment in
+    """Inverse of xml2zml.py's stripEval(): re-wrap a formula segment in
     eval(...) for xmlinc to evaluate at compile time. Splits on the commas
     outside parentheses since every real eval() usage in this codebase wraps
     exactly one comma-segment of a position/size pair (e.g.
@@ -419,14 +170,11 @@ def wrapEval(value, attr=None):
 
 
 def toXmlIncFile(filename):
-    """Inverse of xml2yml.py's toYmlIncFile(): an <xmlinc file="..."> value
-    read back from the YAML side points at a .ymlinc fragment, but the
-    compiled XML needs the actual .xmlinc file xmlinc.py will look for on
-    disk."""
+    """An include that names its .zmlinc has to name the .xmlinc that is made from it."""
     if not isinstance(filename, str):
         return filename
-    if filename.endswith(".ymlinc"):
-        return filename[: -len(".ymlinc")] + ".xmlinc"
+    if filename.endswith(".zmlinc"):
+        return filename[: -len(".zmlinc")] + ".xmlinc"
     return filename  # bare name (no extension) - xmlinc.py's own default applies either way
 
 
@@ -565,7 +313,7 @@ def renderConvertTemplate(body):
 
 
 # ---------------------------------------------------------------------------
-# Domain-level "cell" schema (the inverse of xml2yml.py's toDomainCell()) -
+# Domain-level "cell" schema (the inverse of xml2zml.py's toDomainCell()) -
 # see that file's module docstring for the schema itself. Reconstructs the
 # same {template, fonts, itemHeight, ...} intermediate shape renderConvert
 # Template()/pyCall() above already know how to turn into Python source, so
@@ -591,7 +339,7 @@ def toIntOrExpr(s):
 
 
 def parsePosSize(field):
-    """Inverse of xml2yml.py's posSizeFields(): "x,y"/"w,h" strings back to
+    """Inverse of xml2zml.py's posSizeFields(): "x,y"/"w,h" strings back to
     the [x, y]/[w, h] list shape MultiContentEntry*'s pos=/size= kwargs
     need."""
     def pair(s):
@@ -603,7 +351,7 @@ def parsePosSize(field):
 def fontKey(font_val):
     """A font is either a domain-resolved "Family;Size" string (from a
     text/border field) or a raw {call, args} node (e.g. parseFont(...),
-    inlined by xml2yml.py's toDomainField for a font it couldn't resolve to
+    inlined by xml2zml.py's toDomainField for a font it couldn't resolve to
     that string form) - dedup key is the string itself, or its repr, so
     identical raw font calls still collapse to one shared fonts[] entry
     instead of one per reference."""
@@ -615,7 +363,7 @@ def internFonts(cell):
     domain-resolved "Family;Size" string, or a raw {call, args} node's own
     repr) to that font's slot in fonts_list.
 
-    If the cell carries an explicit fonts: list (xml2yml.py's toDomainCell()
+    If the cell carries an explicit fonts: list (xml2zml.py's toDomainCell()
     always preserves the source template's fonts[] there, verbatim, in its
     original order - see that function's comment), fonts_list IS that list,
     unchanged: font=N is a POSITIONAL reference, possibly relied on by
@@ -629,13 +377,13 @@ def internFonts(cell):
     index; first occurrence wins if two slots would share a key.
 
     Falls back to the old collect-by-first-use behavior only when the cell
-    predates this key (e.g. an older hand-written .ymlinc that inlines font
+    predates this key (e.g. an older hand-written .zmlinc that inlines font
     strings directly on its fields without ever declaring a fonts: list)."""
     if "fonts" in cell:
-        # cell["fonts"] is a YAML sequence, so its items arrive Commented-
+        # cell["fonts"] is a list, so its items arrive Commented-
         # wrapped (same as "fields"/"template" elsewhere) - unwrap before
         # inspecting. A plain two-arg gFont() entry is written as its
-        # resolved "Family;Size" string (xml2yml.py's renderDomainCell) -
+        # resolved "Family;Size" string (xml2zml.py's renderDomainCell) -
         # normalize it back to the {call, args} form every other downstream
         # consumer (pyCall, via renderConvertTemplate) expects; anything
         # else is already that raw dict form, unchanged.
@@ -656,7 +404,7 @@ def internFonts(cell):
                     font_index.setdefault(repr(font_entry), i)
                 else:
                     # Symbolic reference (e.g. "$F_medium", a <global> name
-                    # declared elsewhere, like fonts.ymlinc) - yml2xml.py
+                    # declared elsewhere, like fonts.zmlinc) - zml2xml.py
                     # never sees <global> values (xmlinc.py resolves those
                     # later, as a generic textual $-substitution pass over
                     # the compiled XML - see its resolveValue()), so there's
@@ -912,7 +660,7 @@ def renderNode(tag, body, level, lines, mark=None, line=None):
         # A "text" key alongside real children can only be a same-named
         # attribute (e.g. <widget text="UHD">...</widget>) - the special
         # element-own-text-content meaning only applies when there are no
-        # children, mirroring xml2yml.py's mutually exclusive if/elif. And
+        # children, mirroring xml2zml.py's mutually exclusive if/elif. And
         # only an element that has a text body at all (TEXT_BODY_TAGS) can
         # have it: <eLabel text="NOW"/> is an attribute, not <eLabel>NOW</eLabel>.
         text = None
@@ -942,7 +690,7 @@ def renderNode(tag, body, level, lines, mark=None, line=None):
         # single-line convert's (ClockToText, ServiceTime, ...) text is.
         lines.append(f"{prefix}<{tag}{attr_str}>")
         for _line in xmlEscapeText(text).split("\n"):
-            lines.append(_line)   # as written: the indentation is part of the body (see xml2yml's verbatimBody)
+            lines.append(_line)   # as written: the indentation is part of the body (see xml2zml's verbatimBody)
         lines.append(f"{prefix}</{tag}>")
     elif text is not None:
         lines.append(f"{prefix}<{tag}{attr_str}>{xmlEscapeText(text)}</{tag}>")
@@ -955,11 +703,17 @@ def isScreenPart(mark):
     return not os.path.basename(mark).startswith("screen_")
 
 
-def yml2xml(text, is_full_document, mark=None):
-    """mark: the name of the source file, to have every element carry an _src="name:line" attribute (see
+def zml2xml(text, is_full_document, mark=None):
+    """The XML of the ZAML source text (is_full_document: a skin.zml, else a part).
+
+    mark: the name of the source file, to have every element carry an _src="name:line" attribute (see
     MARK_ATTR); None for the plain conversion."""
-    parser = YamlParser(text)
+    origins = []
+    parser = ZmlParser(expand(text, origins))
     root = parser.parseDocument()
+    if mark and root is not None:   # a mark names the line of the source, not the one of the expanded text
+        sourceLines(root, origins, 0)
+        parser.root_line = origins[parser.root_line - 1]
     if root is None:
         # nothing in it (empty, or only comments): a part that is still to be written, a placeholder. It has no elements, so it
         # adds none where it is included. A skin with nothing in it is no skin.
@@ -973,7 +727,7 @@ def yml2xml(text, is_full_document, mark=None):
         # since xmlpretty is the actual last step that (re)writes this line).
         lines.append('<?xml version="1.0" ?>')
     if isinstance(root, list):
-        # More than one top-level sibling (xml2yml.py's own docstring on
+        # More than one top-level sibling (xml2zml.py's own docstring on
         # this - a bare "- tag:" dash list, the same shape a "children:"
         # list already uses) - a .xmlinc fragment can genuinely have more
         # than one root element with nothing wrapping them.
@@ -992,16 +746,16 @@ def yml2xml(text, is_full_document, mark=None):
 
 
 def deriveOutFile(srcinfile):
-    if srcinfile.endswith(".ymlinc"):
-        return srcinfile[: -len(".ymlinc")] + ".xmlinc"
-    if srcinfile.endswith(".yml"):
-        return srcinfile[: -len(".yml")] + ".xml"
+    if srcinfile.endswith(".zmlinc"):
+        return srcinfile[: -len(".zmlinc")] + ".xmlinc"
+    if srcinfile.endswith(".zml"):
+        return srcinfile[: -len(".zml")] + ".xml"
     raise ValueError(f"cannot derive output filename from: {srcinfile}")
 
 
 def parseArgs(argv):
-    parser = argparse.ArgumentParser(prog="yml2xml.py")
-    parser.add_argument("-i", dest="srcinfile", required=True, help="source .yml/.ymlinc file")
+    parser = argparse.ArgumentParser(prog="zml2xml.py")
+    parser.add_argument("-i", dest="srcinfile", required=True, help="source .zml/.zmlinc file")
     parser.add_argument("-o", dest="srcoutfile", default=None,
                         help="destination .xml/.xmlinc file (default: input filename with opposite extension)")
     parser.add_argument("--marks-path", dest="marks_path", action="store_true",
@@ -1015,22 +769,16 @@ def parseArgs(argv):
 def main(argv):
     args = parseArgs(argv)
     srcoutfile = args.srcoutfile or deriveOutFile(args.srcinfile)
-    # print("src in file: " + args.srcinfile)
-    # print("src out file: " + srcoutfile)
 
     if not os.path.isfile(args.srcinfile):
-        # readFile() already prints the OS-level reason (e.g. "No such file
-        # or directory") and returns "" rather than raising, so without this
-        # check yml2xml() would go on to parse empty text and fail with a
-        # confusing AttributeError instead of stopping here.
+        # readFile() already prints the OS-level reason and returns "" rather than raising: without this check an empty
+        # text would be parsed and fail with a confusing error instead of stopping here
         print(f"ERROR: source file not found: {args.srcinfile}")
         sys.exit(1)
 
-    is_full_document = args.srcinfile.endswith(".yml")
-    output = yml2xml(readFile(args.srcinfile), is_full_document, (args.srcinfile if args.marks_path else os.path.basename(args.srcinfile)) if args.marks else None)
-    writeFile(srcoutfile, output)
-
-    # print("yml2xml done.")
+    is_full_document = args.srcinfile.endswith(".zml")
+    mark = (args.srcinfile if args.marks_path else os.path.basename(args.srcinfile)) if args.marks else None
+    writeFile(srcoutfile, zml2xml(readFile(args.srcinfile), is_full_document, mark))
 
 
 if __name__ == "__main__":

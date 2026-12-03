@@ -1,10 +1,10 @@
-"""checkindent.py - checks and fixes indentation width in .yml/.ymlinc/
-.zml/.zmlinc source files for SkinForge's own YAML dialect.
+"""zmlfixindent.py - checks and fixes indentation width in .zml/
+.zmlinc source files.
 
 WHY THIS EXISTS
 ----------------
-yml2xml.py's hand-written YamlParser (see its class docstring-level comments)
-is NOT a lenient, self-describing-indentation parser like PyYAML - it
+zmlparser.py's hand-written ZmlParser (see its class docstring-level comments)
+is NOT a lenient, self-describing-indentation parser like a YAML library - it
 hardcodes every nested block at EXACTLY parent_indent + 2:
 
   - parseInlineKey(): a "key:" with nothing after the colon recurses via
@@ -15,7 +15,7 @@ hardcodes every nested block at EXACTLY parent_indent + 2:
     strict equality, not "indent or deeper") to that expected value.
 
 A file indented consistently at some OTHER width (4 spaces per level is
-the one actually seen in the wild - see screenpart_MovieList.ymlinc's real
+the one actually seen in the wild - see screenpart_MovieList's real
 bug this tool exists to catch) does not error: parseSequence/parseMapping
 just see indent values that never equal what they expect, so the block
 looks empty and gets silently dropped. No warning, no exception - the
@@ -35,7 +35,7 @@ human-legible file already is). Re-emit every line at the exact width the
 real parser needs: 2 spaces times its reconstructed nesting depth.
 
 Block scalars ("key: |" and everything more-indented under it, per
-YamlParser.parseBlockScalar()) are treated as opaque free-form text: shifted
+ZmlParser.parseBlockScalar()) are treated as opaque free-form text: shifted
 by whatever delta their own opening line's indent changed by, never
 restructured - reindenting a scalar body would corrupt it, not fix it.
 """
@@ -52,7 +52,7 @@ INDENT_UNIT = 2
 
 def tokenizeLines(text):
     """One entry per source line: None for a blank line (preserved as-is),
-    otherwise (indent, content, had_tab). Mirrors YamlParser.__init__'s own
+    otherwise (indent, content, had_tab). Mirrors ZmlParser.__init__'s own
     tokenization (rstrip, count leading spaces) closely enough to reindent
     exactly the lines that parser will see."""
     tokens = []
@@ -212,7 +212,7 @@ def expandArgsToFiles(args):
     files = []
     for arg in args:
         if os.path.isdir(arg):
-            for ext in ("yml", "ymlinc", "zml", "zmlinc"):
+            for ext in ("zml", "zmlinc"):
                 files.extend(sorted(glob.glob(os.path.join(arg, f"*.{ext}"))))
         else:
             matches = sorted(glob.glob(arg)) if any(c in arg for c in "*?[") else [arg]
@@ -221,14 +221,14 @@ def expandArgsToFiles(args):
 
 
 def main(argv):
-    parser = argparse.ArgumentParser(prog="checkindent.py")
-    parser.add_argument("paths", nargs="+", help=".yml/.ymlinc/.zml/.zmlinc file(s), glob(s), or a directory to scan non-recursively")
+    parser = argparse.ArgumentParser(prog="zmlfixindent.py")
+    parser.add_argument("paths", nargs="+", help=".zml/.zmlinc file(s), glob(s), or a directory to scan non-recursively")
     parser.add_argument("--fix", action="store_true", help="rewrite files with wrong indentation in place (default: report only)")
     args = parser.parse_args(argv)
 
     files = expandArgsToFiles(args.paths)
     if not files:
-        print("checkindent.py: no matching files found")
+        print("zmlfixindent.py: no matching files found")
         return 1
 
     total_changed = 0

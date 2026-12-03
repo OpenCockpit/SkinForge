@@ -14,14 +14,11 @@ import tempfile
 from FileUtils import readFile, writeFile
 
 
-# .xmlinc files are generated from their .zmlinc/.ymlinc source and not kept in git:
-# when the include search finds no .xmlinc, the .zmlinc beside it is
-# converted (zml2yml in memory, yml2xml, then xmlpretty - what zml2xml does,
-# no .ymlinc is written), else the .ymlinc beside it (yml2xml, then xmlpretty),
-# into a temporary directory that is removed when this run ends.
-_generated_xmlinc = {}   # source .zmlinc/.ymlinc path -> generated temp .xmlinc path
-markFullPath = False     # --marks: the _src of an element names the .ymlinc with its whole path (see --redundant)
-markSources = False      # xml2svg sets it: the generated .xmlinc carry _src="file:line" attributes (see yml2xml.py)
+# .xmlinc files are generated from their .zmlinc source and not kept in git: when the include search finds no .xmlinc, the
+# .zmlinc of that name is converted (zml2xml, then xmlpretty) into a temporary directory that is removed when this run ends.
+_generated_xmlinc = {}   # source .zmlinc path -> generated temp .xmlinc path
+markFullPath = False     # --marks: the _src of an element names the .zmlinc with its whole path (see --redundant)
+markSources = False      # xml2svg sets it: the generated .xmlinc carry _src="file:line" attributes (see zml2xml.py)
 reportOnlyAttrs = None   # xml2svg sets it: an unknown $var is only an error in these attributes (None: in all of them)
 _generated_dir = None
 
@@ -32,25 +29,21 @@ def _removeGeneratedDir():
 
 
 def generateXmlinc(xmlinc_path):
-    """Return the path of a temporary .xmlinc generated from the .zmlinc (or,
-    without one, the .ymlinc) that belongs to *xmlinc_path*, or None if there
-    is neither. A .zmlinc is the source the .ymlinc beside it is generated
-    from, so it wins: the .ymlinc may be older than it."""
+    """Return the path of a temporary .xmlinc generated from the .zmlinc that belongs to *xmlinc_path*, or None if there
+    is none."""
     global _generated_dir  # pylint: disable=global-statement
     base, ext = os.path.splitext(xmlinc_path)
     if ext != ".xmlinc":
         return None
     zml_path = base + ".zmlinc"
-    yml_path = zml_path if os.path.isfile(zml_path) else base + ".ymlinc"
-    if not os.path.isfile(yml_path):
+    if not os.path.isfile(zml_path):
         return None
-    key = os.path.normpath(yml_path)
+    key = os.path.normpath(zml_path)
     if key in _generated_xmlinc:
         return _generated_xmlinc[key]
 
-    from yml2xml import yml2xml    # imported here: only needed on demand
+    from zml2xml import zml2xml    # imported here: only needed on demand
     from xmlpretty import process_file
-    from zml2yml import zml2yml
 
     if _generated_dir is None:
         _generated_dir = tempfile.mkdtemp(prefix="xmlinc_")
@@ -61,12 +54,9 @@ def generateXmlinc(xmlinc_path):
     out_dir = os.path.join(_generated_dir, str(len(_generated_xmlinc)))
     os.makedirs(out_dir)
     out = os.path.join(out_dir, os.path.basename(base) + ".xmlinc")
-    print(f"==> generating {out} from {yml_path}")
-    mark = (os.path.normpath(yml_path) if markFullPath else os.path.basename(yml_path)) if markSources else None
-    text = readFile(yml_path)
-    if yml_path == zml_path:
-        text = zml2yml(text)   # the loops, tables and lists expanded (the lines of a mark are the ones of the expanded text)
-    writeFile(out, yml2xml(text, False, mark))
+    print(f"==> generating {out} from {zml_path}")
+    mark = (os.path.normpath(zml_path) if markFullPath else os.path.basename(zml_path)) if markSources else None
+    writeFile(out, zml2xml(readFile(zml_path), False, mark))
     process_file(out, out)
     _generated_xmlinc[key] = out
     return out
@@ -239,7 +229,7 @@ def isDefaultElement(tag):
 
 
 # ---------------------------------------------------------------------------
-# XML tree parser - same recursive-descent approach as xml2yml.py's
+# XML tree parser - same recursive-descent approach as xml2zml.py's
 # XmlParser (see that file for the rationale: no third-party dependency),
 # adapted for xmlinc's own needs: attribute values and text content are
 # captured raw and unescaped-only here - $var substitution and eval() are
@@ -478,7 +468,7 @@ class XMLInclude:
         self.default_rules = {}
         self.default_order = 0
         # The Summary files (the screens of the display) get no defaults: those of a main skin are not meant for them. A display skin has
-        # defaults of its own for exactly these (display_defaults.ymlinc, and not defaults.ymlinc): from its being included on, they do.
+        # defaults of its own for exactly these (display_defaults.zmlinc, and not defaults.zmlinc): from its being included on, they do.
         self.summary_defaults = False
         self.default_filled = {}   # (tag, rule, attribute) -> how many elements got the attribute from that rule
         # --redundant: (_src, attribute) -> [how often the element was compiled with it, how often the attribute was the same as the
@@ -488,12 +478,12 @@ class XMLInclude:
         self.current_file = ""
         self.output_size = None  # (xres, yres) of the <resolution> declared by the skin, if any
         # the output the skins are designed for, until a <resolution> says otherwise: a plugin skin has none of its
-        # own (it is merged into the skin of the box) but its windows are sized from it, see frames.ymlinc
+        # own (it is merged into the skin of the box) but its windows are sized from it, see frames.zmlinc
         self.globals["$output_width"], self.globals["$output_height"] = "1920", "1080"
         self.frame_origin = None  # Pos of the frame (see processInclude) placed by what was just processed
         self.last_font_var = None
         # Only for debugging one screen (xmlcompilescreen): the stems (file name without extension) of the screen_*
-        # files that are compiled. The other screen_* includes of the skin are not (their .ymlinc is not even
+        # files that are compiled. The other screen_* includes of the skin are not (their .zmlinc is not even
         # converted), see skipsScreen(). None: every screen is compiled.
         self.screen_filter = None
         # the same by the names of screens (xmlinc.py -n): a screen of that name is compiled wherever it is defined - the
@@ -528,7 +518,7 @@ class XMLInclude:
 
         # Same search order as always: the source dir, its parent, the common
         # dir, its parent. In each one a real .xmlinc wins; failing that, a
-        # .ymlinc next to where it would be is converted on demand (the
+        # .zmlinc next to where it would be is converted on demand (the
         # .xmlinc files are generated build intermediates, not kept in git).
         search_dirs = (self.srcdir, os.path.dirname(self.srcdir),
                        self.cmndir, os.path.dirname(self.cmndir))
@@ -719,7 +709,7 @@ class XMLInclude:
         return per_em * scale / 100.0
 
     def isPartFile(self):
-        """True while a part is processed: an included file that is not a screen_* file (see yml2xml.py's isScreenPart)."""
+        """True while a part is processed: an included file that is not a screen_* file (see zml2xml.py's isScreenPart)."""
         name = os.path.basename(self.current_file or "")
         return name.endswith(".xmlinc") and not name.startswith("screen_")
 
@@ -1023,7 +1013,7 @@ class XMLInclude:
         inc_filename = self.resolveValue(attrs["file"])
 
         if self.skipsScreen(inc_filename):
-            # Decided before the file is looked up, as that would convert its .ymlinc. What the full compile would
+            # Decided before the file is looked up, as that would convert its .zmlinc. What the full compile would
             # have left behind for the includes after this one is kept: the attributes of the <xmlinc> are globals
             # from here on (e.g. imagepath) - the size only for this include.
             print(f"==> skipping screen: {inc_filename}")
@@ -1409,7 +1399,7 @@ def parseArgs(argv):
     parser.add_argument("-d", dest="dstdir", required=True, help="destination dir")
     parser.add_argument("-c", dest="cmndir", required=True, help="common dir")
     parser.add_argument("--marks", dest="marks", action="store_true",
-                        help="the .ymlinc that are converted on the way give every element an _src=\"path:line\" (for --redundant)")
+                        help="the .zmlinc that are converted on the way give every element an _src=\"path:line\" (for --redundant)")
     parser.add_argument("--redundant", dest="redundant", default=None, metavar="FILE",
                         help="write to FILE which attributes of the sources are the same as the defaults (needs --marks): "
                              "one line per source element and attribute: path:line, attribute, how often compiled, how often redundant")

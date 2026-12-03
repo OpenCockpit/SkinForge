@@ -5,11 +5,11 @@
 #   xmlcompilescreen <domain> <screen_file | screen name> [srcbase] [dstbase] [cmnbase]
 #
 # <screen_file> is the name of a screen_* file, with or without extension and path: its screen(s). A screen name (not
-# screen_...) is the screen of that name, wherever the skin defines it: a member of a screenfamily of skin.yml (e.g.
+# screen_...) is the screen of that name, wherever the skin defines it: a member of a screenfamily of skin.zml (e.g.
 # SecondInfoBar), a screen_<name> file, a screen of the skin itself. The skin of the plugin is compiled as xmlcompile does
 # it, except that the other screens are skipped, and only the screen(s) asked for are written to
 # $dstbase/<domain>/src/skin/<skin>/skin.xml. The screen, the bodies and parts it includes are converted from their
-# .zmlinc (or .ymlinc) on demand by xmlinc. The rest of that skin.xml is not touched: it needs a full compile
+# .zmlinc on demand by xmlinc. The rest of that skin.xml is not touched: it needs a full compile
 # (zmlcompile) first, and again when something else than the screen changed (the globals, ...).
 . "$(dirname "$0")/common"
 
@@ -57,7 +57,7 @@ for file in "$dstskin/"*; do
 	[ -d "$file" ] || continue
 	skin=$(basename "$file")
 
-	if [ ! -f "$srcskin/$skin/skin.xml" ] && [ ! -f "$srcskin/$skin/skin.yml" ] && [ ! -f "$srcskin/$skin/skin.zml" ]; then
+	if [ ! -f "$srcskin/$skin/skin.xml" ] && [ ! -f "$srcskin/$skin/skin.zml" ]; then
 		continue
 	fi
 	echo "skin: $skin"
@@ -67,21 +67,14 @@ for file in "$dstskin/"*; do
 		continue
 	fi
 
-	# the skin.xml of the source (generated from skin.zml, or skin.yml) is only converted again when its source is newer;
+	# the skin.xml of the source (generated from skin.zml) is only converted again when its source is newer;
 	# the .zmlinc of the screen and of what it includes are converted by xmlinc on demand
-	for full in "$srcskin/$skin/skin.zml" "$srcskin/$skin/skin.yml"; do
-		[ -f "$full" ] || continue
-		if [ ! -f "$srcskin/$skin/skin.xml" ] || [ "$full" -nt "$srcskin/$skin/skin.xml" ]; then
-			echo "converting $full..."
-			if [ "${full##*.}" = "zml" ]; then
-				"$scriptdir/zml2xml" "$full" "$srcskin/$skin/skin.xml"
-			else
-				python "$scriptdir/src/yml2xml.py" -i "$full"
-			fi
-			python "$scriptdir/src/xmlpretty.py" -i "$srcskin/$skin/skin.xml" -o "$srcskin/$skin/skin.xml"
-		fi
-		break   # skin.zml wins over a skin.yml generated from it
-	done
+	full="$srcskin/$skin/skin.zml"
+	if [ -f "$full" ] && { [ ! -f "$srcskin/$skin/skin.xml" ] || [ "$full" -nt "$srcskin/$skin/skin.xml" ]; }; then
+		echo "converting $full..."
+		"$scriptdir/zml2xml" "$full" "$srcskin/$skin/skin.xml"
+		python "$scriptdir/src/xmlpretty.py" -i "$srcskin/$skin/skin.xml" -o "$srcskin/$skin/skin.xml"
+	fi
 
 	echo "compiling $screen of $srcskin/$skin/skin.xml..."
 	python "$scriptdir/src/xmlinc.py" -i "$srcskin/$skin/skin.xml" -o "$tmp" -d "$dstskin/$skin" -c "$cmnskin/$skin" "${select[@]}"

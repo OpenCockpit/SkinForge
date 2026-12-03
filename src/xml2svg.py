@@ -54,7 +54,7 @@ PAGE_MARGIN = 20
 # The only attributes the drawing depends on: an unknown $var anywhere else (fonts, radii, colors, ...) is not reported
 REPORTED_ATTRS = {"position", "size"}
 
-# yml2xml.py --marks leaves an attribute of this name on every element: "file:line" of the YAML source it came from
+# zml2xml.py --marks leaves an attribute of this name on every element: "file:line" of the ZAML source it came from
 MARK_ATTR = "_src"
 
 
@@ -179,9 +179,9 @@ def sourceFiles(screen, marks):
 
 
 def sourceId(node, marks, files):
-    """The id printed on a box: the line of the element in its YAML source - prefixed by the number of the source
+    """The id printed on a box: the line of the element in its ZAML source - prefixed by the number of the source
     file ("2:17") when the screen is made of more than one, the legend in the screen's header names them. None for
-    an element without a source mark (not from a YAML source)."""
+    an element without a source mark (not from a ZAML source)."""
     mark = marks.get(id(node))
     if not mark:
         return None
@@ -302,7 +302,7 @@ def renderScreenBoxes(screen, screen_w, screen_h, globalColors, screen_idx, mark
     stable) - so svg2xml.py can match a possibly-edited box back to the
     exact element it came from, via the <metadata> tree it also embeds.
 
-    An element that came from a YAML source also shows the line it starts on there (see sourceId()) in front of
+    An element that came from a ZAML source also shows the line it starts on there (see sourceId()) in front of
     its label, and has it in its tooltip and as data-src.
 
     The labels are not part of the boxes: they are all drawn after the last box (a box drawn later would
@@ -588,7 +588,7 @@ def xml2svg(argv):
     dst = os.path.normpath(args.dst)
 
     print(f"reading: {src}")
-    xmlinc.markSources = True   # a .ymlinc include is converted with its line numbers, see takeSourceMarks()
+    xmlinc.markSources = True   # a .zmlinc include is converted with its line numbers, see takeSourceMarks()
     xmlinc.reportOnlyAttrs = REPORTED_ATTRS
     parsed = loadDocument(src)
 

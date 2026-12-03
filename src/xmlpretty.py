@@ -212,7 +212,7 @@ def format_var_section(text, i1, i2):
     """Reformats a leading "var": (name := expr, ...) tuple -
     TemplatedMultiContentEx's local-variable feature, e.g. this codebase's
     "COCTemplatedMultiContentEx" convert type - into one binding per line,
-    matching this codebase's own convention (also what yml2xml.py's
+    matching this codebase's own convention (also what zml2xml.py's
     renderConvertTemplate produces): "{"/the closing "),"/"template": ["
     all sit at the tag's own level +1, each binding one further unit deep.
     Uses balanced-paren scanning, not a naive comma-split, since a

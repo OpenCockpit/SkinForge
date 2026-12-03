@@ -6,8 +6,8 @@
 # labelled with its place (row, column) and the line it is written on in the source - to find a cell in the file, and the
 # cell a line of the file is. Only the tables are drawn, not what is in the cells.
 #
-# The tables are laid out by zml2yml itself (its tableHook), so the drawing is the layout the skin gets: the source is
-# expanded with a marker element added for every table, row, column and cell, compiled like yml2svg does it (the includes
+# The tables are laid out by zmlexpand itself (its tableHook), so the drawing is the layout the skin gets: the source is
+# expanded with a marker element added for every table, row, column and cell, compiled like zml2svg does it (the includes
 # of the source, the shared definitions of Common: fonts, radii, frames, lists, globals ...) and the markers are drawn.
 # The tables in the template of a ZAML list are not drawn.
 #
@@ -16,21 +16,21 @@
 import argparse
 import os
 import re
-import subprocess
 import sys
 import tempfile
 
-import zml2yml
+import zmlexpand
 import xml2svg
 from FileUtils import readFile, writeFile
-from yml2xml import Commented
+from zml2xml import zml2xml
+from zmlparser import Commented
 from xmlinc import Element
 
 # the name of a marker element: zt:<kind>:<fields separated by ":">, numbers only (the compiler evaluates an attribute with a
 # formula in it); a size is the one of the marker's box
 MARK = "zt:"
 INCLUDES = ("fonts", "colors", "radii", "frames", "lists", "screenpart_globals", "globals", "display_globals")
-TABLE_RE = re.compile(r'^(?P<indent>[ \t]*)-\s+table:\s*$')
+TABLE_RE = re.compile(r'^(?P<indent>[ \t]*)-\s+(?:table|vbox|hbox):\s*$')
 ROW_RE = re.compile(r'^(?P<indent>[ \t]*)-\s+row:\s*$')
 CELL_RE = re.compile(r'^(?P<indent>[ \t]*)-\s+cell:\s*$')
 FLOW_CELL_RE = re.compile(r'^(?P<head>[ \t]*-\s+cell:\s*)\{(?P<body>.*)\}\s*$')
@@ -97,25 +97,21 @@ def makeHook(rowLines):
         tx, ty = g["x"], g["y"]
         made = [marker(f'table:{line}:{len(g["widths"])}:{len(g["heights"])}', tx, ty, g["width"], g["height"])]
         for c, (cx, cw) in enumerate(zip(g["xs"], g["widths"])):
-            made.append(marker(f"column:{line}:{c + 1}", zml2yml.plus(tx, cx), ty, cw, g["height"]))
+            made.append(marker(f"column:{line}:{c + 1}", zmlexpand.plus(tx, cx), ty, cw, g["height"]))
         for r, (ry, rh) in enumerate(zip(g["ys"], g["heights"])):
             rowLine = rows[r] if r < len(rows) else ""
-            made.append(marker(f"row:{line}:{r + 1}:{rowLine}", tx, zml2yml.plus(ty, ry), g["width"], rh))
+            made.append(marker(f"row:{line}:{r + 1}:{rowLine}", tx, zmlexpand.plus(ty, ry), g["width"], rh))
         for r, c, rowspan, colspan, x, y, w, h, cell in g["cells"]:
             made.append(marker(f'cell:{line}:{r + 1}:{c + 1}:{rowspan}:{colspan}:{cell.get("__line", "")}', x, y, w, h))
         return made
     return hook
 
 
-def compileMarkers(yml, srcdir, commondir, size):
+def compileMarkers(expanded, srcdir, commondir, size):
     """The marker elements of the expanded source, compiled (numbers), and the size of the canvas."""
     with tempfile.TemporaryDirectory() as tmp:
-        ymlFile = os.path.join(tmp, "source.ymlinc")
         xmlFile = os.path.join(tmp, "source.xmlinc")
-        writeFile(ymlFile, yml)
-        here = os.path.dirname(os.path.abspath(__file__))
-        subprocess.run([sys.executable, os.path.join(here, "yml2xml.py"), "-i", ymlFile, "-o", xmlFile], check=True,
-                       stdout=subprocess.DEVNULL)
+        writeFile(xmlFile, zml2xml(expanded, False))
         # the shared definitions first (Common/src/skin/<skin>, the common dir of the build), the source's own after them: it wins
         cmndir = os.path.join(commondir, os.path.basename(os.path.abspath(srcdir))) if commondir else srcdir
         includes = []
@@ -124,10 +120,9 @@ def compileMarkers(yml, srcdir, commondir, size):
             for name in INCLUDES:
                 if os.path.isfile(os.path.join(incdir, name + ".xmlinc")):
                     includes.append(os.path.join(incdir, name + ".xmlinc"))
-                elif os.path.isfile(os.path.join(incdir, name + ".ymlinc")):
+                elif os.path.isfile(os.path.join(incdir, name + ".zmlinc")):
                     converted = os.path.join(tmp, f"{n}_{name}.xmlinc")
-                    subprocess.run([sys.executable, os.path.join(here, "yml2xml.py"), "-i", os.path.join(incdir, name + ".ymlinc"),
-                                    "-o", converted], check=True, stdout=subprocess.DEVNULL)
+                    writeFile(converted, zml2xml(readFile(os.path.join(incdir, name + ".zmlinc")), False))
                     includes.append(converted)
         parsed, _colors = xml2svg.compileSource(xmlFile, cmndir, includes, size, srcdir)
     nodes = parsed if isinstance(parsed, list) else [parsed]
@@ -258,15 +253,15 @@ def main(argv):
         guess = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "Common", "src", "skin")
         commondir = os.path.normpath(guess) if os.path.isdir(guess) else None
     annotated, rowLines = annotate(readFile(src))
-    zml2yml.tableHook = makeHook(rowLines)
+    zmlexpand.tableHook = makeHook(rowLines)
     try:
-        yml = zml2yml.zml2yml(annotated)
+        expanded = zmlexpand.expand(annotated)
     finally:
-        zml2yml.tableHook = None
-    if "__line:" in yml:   # a table that could not be laid out (reported by zml2yml) is left as it is
-        yml = re.sub(r"^[ \t]*__line: \d+\n", "", yml, flags=re.M)
-        yml = re.sub(r"\{__line: \d+(, )?", "{", yml)
-    markers, canvas = compileMarkers(yml, srcdir, commondir, args.size)
+        zmlexpand.tableHook = None
+    if "__line:" in expanded:   # a table that could not be laid out (reported by zmlexpand) is left as it is
+        expanded = re.sub(r"^[ \t]*__line: \d+\n", "", expanded, flags=re.M)
+        expanded = re.sub(r"\{__line: \d+(, )?", "{", expanded)
+    markers, canvas = compileMarkers(expanded, srcdir, commondir, args.size)
     if args.size:
         canvas = tuple(int(v) for v in args.size.lower().split("x"))
     if not markers:
