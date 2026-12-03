@@ -5,8 +5,8 @@
 #   xmlcompilescreen <domain> <screen_file | screen name> [srcbase] [dstbase] [cmnbase]
 #
 # <screen_file> is the name of a screen_* file, with or without extension and path: its screen(s). A screen name (not
-# screen_...) is the screen of that name, wherever the skin defines it: a member of a screenfamily of skin.zml (e.g.
-# SecondInfoBar), a screen_<name> file, a screen of the skin itself. The skin of the plugin is compiled as xmlcompile does
+# screen_...) is the screen of that name, wherever the skin defines it: a screen_<name> file or a screen of the skin
+# itself. The skin of the plugin is compiled as xmlcompile does
 # it, except that the other screens are skipped, and only the screen(s) asked for are written to
 # $dstbase/<domain>/src/skin/<skin>/skin.xml. The screen, the bodies and parts it includes are converted from their
 # .zmlinc on demand by xmlinc. The rest of that skin.xml is not touched: it needs a full compile

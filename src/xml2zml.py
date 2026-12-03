@@ -726,7 +726,7 @@ def toZmlFile(filename):
 def renderAttrs(tag, attrs, indent, lines):
     prefix = INDENT * indent
     for k, v in attrs.items():
-        if (tag == "xmlinc" and k == "file") or (tag == "screenfamily" and k == "body"):
+        if tag == "xmlinc" and k == "file":
             v = toZmlFile(v)
         lines.append(f'{prefix}{k}: {zmlScalar(stripEval(v))}')
 

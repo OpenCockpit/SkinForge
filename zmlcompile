@@ -1,7 +1,7 @@
 #!/bin/bash
 # zmlcompile <domain> [srcbase] [dstbase] [cmnbase]
 # Compiles the skins of a domain from their ZAML sources:
-#   1. skin.zml -> skin.xml (zml2xmldomain), when a skin.zml changed or there is no skin.xml yet
+#   1. skin.zml -> skin.xml (zml2xmldomain), on every build
 #   2. xmlinc compiles skin.xml into the rel tree; the .xmlinc it includes are generated on demand from the .zmlinc
 #      (as zml2xml does it) - in the plugin's tree and in Common
 . "$(dirname "$0")/common"
@@ -42,15 +42,10 @@ for file in "$dstskin/"*; do
 	fi
 	echo "skin: $skin"
 
-	# convert the full documents (skin.zml -> skin.xml) if one changed or there is no skin.xml; the includes
-	# are not converted here, xmlinc does that on demand
-	if [ ! -f "$srcskin/$skin/skin.xml" ] || [ -n "$(git -C "$srcroot" status --porcelain -- "src/skin/*.zml" "src/skin/$skin/*.zml" 2>/dev/null)" ]; then
-		echo "src zml changed or no skin.xml, converting..."
-		(cd "$srcroot" && "$scriptdir/zml2xmldomain" . "$skin" "$srcbase") || exit 1
-		(cd "$srcroot" && "$scriptdir/xmlprettydomain" . "$skin" "$srcbase")
-	else
-		echo "src zml unchanged, skipping conversion"
-	fi
+	# convert the full documents (skin.zml -> skin.xml) on every build: an old skin.xml must never be compiled, and neither git
+	# nor the file times tell reliably whether it is old. The includes are not converted here, xmlinc does that on demand.
+	(cd "$srcroot" && "$scriptdir/zml2xmldomain" . "$skin" "$srcbase") || exit 1
+	(cd "$srcroot" && "$scriptdir/xmlprettydomain" . "$skin" "$srcbase")
 
 	# compile the xml source
 	if [ -f "$srcskin/$skin/skin.xml" ]; then

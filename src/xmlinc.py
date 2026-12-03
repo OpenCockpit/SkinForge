@@ -486,8 +486,8 @@ class XMLInclude:
         # files that are compiled. The other screen_* includes of the skin are not (their .zmlinc is not even
         # converted), see skipsScreen(). None: every screen is compiled.
         self.screen_filter = None
-        # the same by the names of screens (xmlinc.py -n): a screen of that name is compiled wherever it is defined - the
-        # member of a screenfamily, a screen_<name> file, a <screen> of the skin itself or of another file it includes
+        # the same by the names of screens (xmlinc.py -n): a screen of that name is compiled wherever it is defined - a
+        # screen_<name> file, a <screen> of the skin itself or of another file it includes
         self.screen_names = None
         self.screen_include_depth = 0  # how many screen_* files are being processed: their includes are never skipped
         self.target_screens = set()    # id() of the <screen> elements that came from the files of screen_filter
@@ -1191,43 +1191,6 @@ class XMLInclude:
             # by threading a running total down into each recursive call.
             return self.processInclude(level, node, Pos(0, 0))
 
-        if node.tag == "screenfamily" and self.inSkin() and not self.screen_names:
-            return None   # compiling only the screens of some screen_* files: this is none of them
-
-        if node.tag == "screenfamily":
-            # screens that only differ in name (and title): <screenfamily body="part.xmlinc" ...screen attributes>
-            # with one <screen name=... title=.../> per member. Each becomes a complete screen that includes the
-            # body like every include: at bodyPosition (default 0,0), in bodyWidth x bodyHeight (default the size of the
-            # screen, $screen_width x $screen_height).
-            attrs = dict(node.attrs)
-            body = attrs.pop("body")
-            body_position = attrs.pop("bodyPosition", "0,0")
-            body_width = attrs.pop("bodyWidth", "$screen_width")
-            body_height = attrs.pop("bodyHeight", "$screen_height")
-            screens = []
-            for member in node.children or []:
-                if not isinstance(member, Element):
-                    continue
-                if self.inSkin() and member.attrs.get("name") not in self.screen_names:
-                    continue   # compiling only some screens (screen_names): this is none of them
-                merged = dict(attrs)
-                merged.update(member.attrs)
-                # a member can hand a value to the body: content="..." is not a screen attribute but the $content of the
-                # body (the name, without extension, of the part a frame body like screenpart_ScreenLarge includes)
-                include_attrs = {"file": body, "position": body_position, "width": body_width, "height": body_height}
-                if "content" in merged:
-                    include_attrs["content"] = merged.pop("content")
-                # and so is every content_<name>="...": a value for the frame about its body (content_dx and content_dy, how
-                # far the body starts inside the body rectangle of the frame), a parameter of the frame like content itself
-                for key in [k for k in merged if k.startswith("content_")]:
-                    include_attrs[key] = merged.pop(key)
-                body_include = Element("xmlinc", include_attrs, None, None)
-                made = self.processElement(level, Element("screen", dict(sorted(merged.items())), [body_include], None))
-                screens.append(made)
-                if self.inSkin():
-                    self.target_screens.update(id(r) for r in (made if isinstance(made, list) else [made]))
-            return screens or None
-
         if node.tag == "global":
             self.globals["$" + node.attrs["name"]] = self.resolveValue(node.attrs["value"])
             return None
@@ -1404,8 +1367,8 @@ def parseArgs(argv):
                         help="write to FILE which attributes of the sources are the same as the defaults (needs --marks): "
                              "one line per source element and attribute: path:line, attribute, how often compiled, how often redundant")
     parser.add_argument("-n", dest="names", action="append", default=None, metavar="NAME",
-                        help="compile only the screen of this name (repeatable), wherever it is defined: the member of a "
-                             "screenfamily, a screen_<NAME> file, a screen of the skin or of another file - see xmlcompilescreen")
+                        help="compile only the screen of this name (repeatable), wherever it is defined: a screen_<NAME> "
+                             "file, a screen of the skin or of another file - see xmlcompilescreen")
     parser.add_argument("-s", dest="screens", action="append", default=None, metavar="SCREEN",
                         help="compile only this screen_* file (name with or without extension, repeatable); the "
                              "other screen_* includes of the source file are skipped - see xmlcompilescreen")

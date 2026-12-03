@@ -79,7 +79,7 @@ IMAGE_FILE_RE = re.compile(r"\.(?:png|svg|jpg)$", re.IGNORECASE)
 NUMERIC_FORMULA_RE = re.compile(r"^[\d\s().+\-*/%]+$")
 NUMERIC_BINARY_OP_RE = re.compile(r"[\d)]\s*[+\-*/%]\s*[\d(.]")
 # attributes whose segments are coordinates, where literal-only arithmetic can only mean a formula
-COORD_ATTRS = {"position", "size", "offset", "bodyPosition"}
+COORD_ATTRS = {"position", "size", "offset"}
 # attributes that hold Python, which enigma2 evaluates itself (the template of a ServiceList, like the text of a <convert>): their
 # arithmetic is no formula of the compiler
 PYTHON_ATTRS = {"template"}
@@ -96,7 +96,7 @@ MARK_ATTR = "_src"
 # The <screen> root of a file that is a part (screenpart_ and the like, not screen_*, which is a screen of its own, see xmlinc's
 # warnDiscardedScreenAttrs) is dropped where the file is included: it is not drawn and has no attributes that count except name,
 # frame, size and resolution, so it gets no mark (an _src there would be reported as a root attribute without effect).
-NO_MARK_TAGS = {"xmlinc", "global", "local", "param", "default", "defaults", "screenfamily", "layout", "applet", "convert"}
+NO_MARK_TAGS = {"xmlinc", "global", "local", "param", "default", "defaults", "layout", "applet", "convert"}
 
 
 # ---------------------------------------------------------------------------
@@ -180,7 +180,7 @@ def toXmlIncFile(filename):
 
 def renderAttrs(tag, attrs):
     return "".join(
-        f' {k}="{xmlEscapeAttr(wrapEval(toXmlIncFile(v) if (tag == "xmlinc" and k == "file") or (tag == "screenfamily" and k == "body") else v, k))}"'
+        f' {k}="{xmlEscapeAttr(wrapEval(toXmlIncFile(v) if tag == "xmlinc" and k == "file" else v, k))}"'
         for k, v in attrs.items()
     )
 
